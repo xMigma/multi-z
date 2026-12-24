@@ -104,7 +104,11 @@ try {
     Write-Host '[1/2] No se encontro mkxp.json ni backup.'
   }
 
-  # 2. Remove <GameDir>/MultiZ
+  # 2. Remove <GameDir>/MultiZ and Jugar-MultiZ.bat
+  $launcherPath = Join-Path $gameDir 'Jugar-MultiZ.bat'
+  if (Test-Path -LiteralPath $launcherPath) {
+    Remove-Item -LiteralPath $launcherPath -Force
+  }
   if (Test-Path -LiteralPath $targetMod) {
     Remove-Item -LiteralPath $targetMod -Recurse -Force
     Write-Host "[2/2] Carpeta eliminada: $targetMod"

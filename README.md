@@ -16,7 +16,8 @@ Mod de **combates PvP online para 2 jugadores** en **Pokémon Z** (PC: Windows y
 2. Abre la carpeta `installers` y haz **doble clic en `install.bat`**.
    - Detecta automáticamente tu carpeta de **Pokémon Z** (LostieLauncher).
    - Si lo tienes en otro sitio, se abrirá una ventana para que elijas la carpeta donde está `Game.exe`.
-3. Abre **Pokémon Z** normalmente. ¡Listo!
+3. A partir de ahora, abre el juego con **`Jugar-MultiZ.bat`** (creado dentro de tu carpeta de Pokémon Z junto a `Game.exe`).
+   - Cada vez que lo abras, comprueba automáticamente si hay mejoras en GitHub (<0.5 s), actualiza Multi-Z solo si hace falta y lanza el juego. ¡No hace falta volver a bajar ZIPs!
 
 *(Para desinstalarlo en cualquier momento: doble clic en `installers\uninstall.bat`.)*
 
@@ -26,7 +27,7 @@ git clone https://github.com/xMigma/multi-z.git
 cd multi-z
 ./installers/install.sh
 ```
-*(Si tu juego está en otra carpeta: `./installers/install.sh "/ruta/a/Pokémon Z"`. Para desinstalar: `./installers/uninstall.sh`.)*
+*(Para actualizar sin volver a clonar: `./installers/update.sh`. Si tu juego está en otra carpeta: `./installers/install.sh "/ruta/a/Pokémon Z"`. Para desinstalar: `./installers/uninstall.sh`.)*
 
 ---
 

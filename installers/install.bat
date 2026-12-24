@@ -136,6 +136,15 @@ try {
         Copy-Item -LiteralPath $_.FullName -Destination $dstLogs -Recurse -Force
       }
     }
+    # Copy auto-updater + 1-click launcher (Jugar-MultiZ.bat) into game folder
+    $updSrc = Join-Path (Split-Path $modSrc -Parent) '..\installers\update.bat'
+    if (Test-Path -LiteralPath $updSrc) {
+      Copy-Item -LiteralPath $updSrc -Destination (Join-Path $targetMod 'update.bat') -Force
+    }
+    $launcherPath = Join-Path $gameDir 'Jugar-MultiZ.bat'
+    $launcherContent = "@echo off`r`ncall `"%~dp0MultiZ\update.bat`" --launch `"%~dp0`"`r`n"
+    $utf8NoBomL = New-Object System.Text.UTF8Encoding($false)
+    [System.IO.File]::WriteAllText($launcherPath, $launcherContent, $utf8NoBomL)
   } finally {
     if (Test-Path -LiteralPath $stashDir) {
       Remove-Item -LiteralPath $stashDir -Recurse -Force
@@ -143,6 +152,7 @@ try {
   }
 
   Write-Host "[2/3] Archivos de Multi-Z copiados en: $targetMod"
+  Write-Host "      Creado lanzador auto-actualizable: $gameDir\Jugar-MultiZ.bat"
   if ($hasCfg -or $hasLogs) {
     Write-Host '      (Se conservaron config.json y/o logs existentes)'
   }
