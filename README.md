@@ -49,9 +49,9 @@ cd multi-z
 
 ## Qué incluye
 
-- **Formatos:** Individual (`1v1`) y Dobles (`2v2`).
+- **Formatos:** Individual (`1v1`) y Dobles (`2v2`), en **1 combate (Bo1)** o **Al mejor de 3 (Bo3)** con marcador en vivo.
 - **Niveles:** Niveles reales de tu aventura, o igualado a **Nv. 50** / **Nv. 100**.
-- **Reglas configurables:** Objetos de mochila (sí/no), **Team Preview** (3v3, 4v4 o 6v6), temporizador por turno (sin límite / 30 s / 60 s / 90 s).
+- **Reglas configurables:** Objetos de mochila (sí/no), **Team Preview** con sprites y tipos (3v3, 4v4 o 6v6), temporizador por turno (sin límite / 30 s / 60 s / 90 s).
 - **Modos de Pokémon Z:** **Combate Inverso** y **Anticríticos**.
 - **Comodidades:** Recuerda la última IP/puerto, **revancha rápida** sin reconectar, rendición limpia (`Huir`) y textos en **Español / Inglés**.
 - **Anti-desync:** Verificación de versión al conectar y checksum por turno con logs en `MultiZ/logs/`.

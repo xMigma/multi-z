@@ -527,6 +527,9 @@ module MultiZ
             "species" => pkmn.respond_to?(:species) ? pkmn.species.to_i : 0,
             "name"    => pkmn.respond_to?(:name) ? pkmn.name.to_s : "",
             "level"   => pkmn.respond_to?(:level) ? pkmn.level.to_i : 1,
+            "form"    => (pkmn.form.to_i rescue 0),
+            "female"  => (pkmn.respond_to?(:isFemale?) ? !!pkmn.isFemale? : false),
+            "shiny"   => (pkmn.respond_to?(:isShiny?) ? !!pkmn.isShiny? : false),
             "item"    => pkmn.respond_to?(:item) ? pkmn.item.to_i : 0,
             "hp_pct"  => hp.to_f / thp.to_f
           }

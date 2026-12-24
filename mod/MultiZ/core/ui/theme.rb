@@ -117,6 +117,155 @@ module MultiZ
         bmp.fill_rect(x + 7, y + 7, 2, 2, c[:poke_white])
       end
 
+      # Load & cache a Pokemon mini-icon bitmap (frame 0 of 128x64 or 64x32 sheet)
+      # and blit it cleanly to dest_bmp at (x, y, size x size).
+      def self.draw_pokemon_icon(dest_bmp, x, y, size, entry)
+        return unless dest_bmp && entry.is_a?(Hash)
+        src = load_pokemon_icon_bitmap(entry)
+        if src && !src.disposed? && src.height > 0
+          frame_h = src.height
+          frame_w = (src.width >= frame_h * 2) ? frame_h : src.width
+          begin
+            dest_bmp.stretch_blt(
+              Rect.new(x, y, size, size),
+              src,
+              Rect.new(0, 0, frame_w, frame_h)
+            )
+            return
+          rescue Exception
+          end
+        end
+        # Fallback: classic mini Pokeball mark centered in box
+        draw_pokeball_mark(dest_bmp, x + ((size - 16) / 2).to_i, y + ((size - 16) / 2).to_i)
+      end
+
+      def self.load_pokemon_icon_bitmap(entry)
+        @icon_cache ||= {}
+        species = entry["species"].to_i
+        return nil if species <= 0
+        female  = !!entry["female"]
+        shiny   = !!entry["shiny"]
+        form    = entry["form"].to_i
+        key = "#{species}_#{female ? 1 : 0}_#{shiny ? 1 : 0}_#{form}"
+        if @icon_cache.key?(key)
+          bmp = @icon_cache[key]
+          return bmp if bmp.nil? || !bmp.disposed?
+        end
+
+        filename = nil
+        if defined?(pbCheckPokemonIconFiles)
+          begin
+            filename = pbCheckPokemonIconFiles([species, female, shiny, form, false], false)
+          rescue Exception
+            filename = nil
+          end
+        end
+        if (filename.nil? || filename == "") && defined?(pbResolveBitmap)
+          begin
+            base = sprintf("Graphics/Icons/icon%03d", species)
+            filename = pbResolveBitmap(base)
+          rescue Exception
+            filename = nil
+          end
+        end
+
+        bmp = nil
+        if filename && filename != ""
+          begin
+            bmp = Bitmap.new(filename) if defined?(Bitmap)
+          rescue Exception
+            begin
+              if defined?(AnimatedBitmap)
+                ab = AnimatedBitmap.new(filename)
+                bmp = ab.bitmap ? ab.bitmap.clone : nil
+                ab.dispose if ab.respond_to?(:dispose)
+              end
+            rescue Exception
+              bmp = nil
+            end
+          end
+        end
+        @icon_cache[key] = bmp
+        bmp
+      end
+
+      # Draw an official Pokemon Essentials type badge (sliced from Graphics/Pictures/types)
+      # or fall back to a clean text pill if the sheet is unavailable.
+      def self.draw_type_badge(dest_bmp, x, y, type_id, w = 44, h = 18)
+        tid = type_id.to_i
+        return if tid < 0 || dest_bmp.nil?
+
+        sheet = load_type_sheet_bitmap
+        if sheet && !sheet.disposed? && (tid * 28 + 28) <= sheet.height
+          begin
+            src_w = [sheet.width, 64].min
+            dest_bmp.stretch_blt(
+              Rect.new(x, y, w, h),
+              sheet,
+              Rect.new(0, tid * 28, src_w, 28)
+            )
+            return
+          rescue Exception
+          end
+        end
+
+        # Clean text pill fallback (works in any fangame even without types.png)
+        tname = nil
+        if defined?(PBTypes) && PBTypes.respond_to?(:getName)
+          begin
+            tname = PBTypes.getName(tid).to_s
+          rescue Exception
+          end
+        end
+        tname = "T#{tid}" if tname.nil? || tname == ""
+        c = colors
+        draw_pill(dest_bmp, x, y, w, h, c[:pill_blue], c[:header_lo])
+        apply_font(dest_bmp, 13, true)
+        draw_shadow_text(dest_bmp, x + 2, y + 1, w - 4, h - 2, tname[0, 6], 1, c[:text_white], c[:text_wshadow])
+      end
+
+      def self.load_type_sheet_bitmap
+        return @type_sheet if @type_sheet && !@type_sheet.disposed?
+        return nil if @type_sheet_failed
+        begin
+          path = defined?(pbResolveBitmap) ? pbResolveBitmap("Graphics/Pictures/types") : "Graphics/Pictures/types"
+          path = "Graphics/Pictures/types" if path.nil? || path == ""
+          @type_sheet = Bitmap.new(path) if defined?(Bitmap)
+        rescue Exception
+          begin
+            if defined?(AnimatedBitmap)
+              ab = AnimatedBitmap.new("Graphics/Pictures/types")
+              @type_sheet = ab.bitmap ? ab.bitmap.clone : nil
+              ab.dispose if ab.respond_to?(:dispose)
+            end
+          rescue Exception
+            @type_sheet = nil
+            @type_sheet_failed = true
+          end
+        end
+        @type_sheet
+      end
+
+      def self.dispose_cached_assets
+        if @icon_cache
+          @icon_cache.each_value do |bmp|
+            begin
+              bmp.dispose if bmp && !bmp.disposed?
+            rescue Exception
+            end
+          end
+          @icon_cache = {}
+        end
+        if @type_sheet
+          begin
+            @type_sheet.dispose unless @type_sheet.disposed?
+          rescue Exception
+          end
+          @type_sheet = nil
+        end
+        @type_sheet_failed = false
+      end
+
       # Word-wrap text into lines that fit within max_width pixels.
       def self.wrap_text(bmp, text, max_width)
         out = []
@@ -240,6 +389,7 @@ module MultiZ
         @bg_sprite = nil
         @bar_sprite = nil
         @viewport = nil
+        Theme.dispose_cached_assets
       end
 
       private

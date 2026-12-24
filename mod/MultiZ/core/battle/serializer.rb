@@ -217,6 +217,24 @@ module MultiZ
           end
         end
 
+        type1_val = -1
+        type2_val = -1
+        begin
+          type1_val = pkmn.respond_to?(:type1) ? pkmn.type1.to_i : -1
+          type2_val = pkmn.respond_to?(:type2) ? pkmn.type2.to_i : type1_val
+        rescue Exception
+          type1_val = -1
+          type2_val = -1
+        end
+
+        is_female = false
+        is_shiny  = false
+        begin
+          is_female = pkmn.respond_to?(:isFemale?) ? !!pkmn.isFemale? : (read_flag(pkmn, :genderflag, :@genderflag) == 1)
+          is_shiny  = pkmn.respond_to?(:isShiny?) ? !!pkmn.isShiny? : (read_flag(pkmn, :shinyflag, :@shinyflag) == true)
+        rescue Exception
+        end
+
         data = {
           "species"     => (pkmn.respond_to?(:species) ? pkmn.species.to_i : 0),
           "level"       => (pkmn.respond_to?(:level) ? pkmn.level.to_i : 1),
@@ -225,6 +243,10 @@ module MultiZ
           "personalID"  => (pkmn.respond_to?(:personalID) ? pkmn.personalID.to_i : 0),
           "trainerID"   => (pkmn.respond_to?(:trainerID) ? pkmn.trainerID.to_i : 0),
           "form"        => form_val,
+          "type1"       => type1_val,
+          "type2"       => type2_val,
+          "female"      => is_female,
+          "shiny"       => is_shiny,
           "hp"          => (pkmn.respond_to?(:hp) ? pkmn.hp.to_i : 0),
           "status"      => (pkmn.respond_to?(:status) ? pkmn.status.to_i : 0),
           "statusCount" => (pkmn.respond_to?(:statusCount) ? pkmn.statusCount.to_i : 0),
@@ -458,7 +480,7 @@ module MultiZ
         serialize_party(prepare_party_objects_for_rules(party, rules))
       end
 
-      # Lightweight summary array for Team Preview.
+      # Lightweight summary array for Team Preview (includes sprite & type metadata).
       def self.party_summary(party_hashes)
         return [] unless party_hashes.is_a?(Array)
         party_hashes.map do |entry|
@@ -467,6 +489,10 @@ module MultiZ
             "species"    => h["species"].to_i,
             "level"      => h["level"].to_i,
             "form"       => h["form"].to_i,
+            "type1"      => h.key?("type1") ? h["type1"].to_i : -1,
+            "type2"      => h.key?("type2") ? h["type2"].to_i : -1,
+            "female"     => !!h["female"],
+            "shiny"      => !!h["shiny"],
             "item"       => h["item"].to_i,
             "genderflag" => h["genderflag"],
             "shinyflag"  => h["shinyflag"],

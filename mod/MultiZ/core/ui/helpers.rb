@@ -169,20 +169,23 @@ module MultiZ
                 bmp.fill_rect(right_x + 8, ry, right_w - 16, row_h - 4, bg)
                 bmp.fill_rect(right_x + 8, ry + row_h - 5, right_w - 16, 1, c[:panel_inner])
 
+                # Real mini Pokemon sprite (28x28)
+                Theme.draw_pokemon_icon(bmp, right_x + 10, ry + 1, 28, entry)
+
                 sp_name = TeamPreview.species_name(entry["species"], entry["name"])
                 lv_str  = "#{TeamPreview.level_prefix}#{entry['level'].to_i}"
-                Theme.apply_font(bmp, 18, false)
-                Theme.draw_shadow_text(bmp, right_x + 14, ry + 1, right_w - 78, 22, sp_name, 0, c[:text_main], c[:text_shadow])
-                Theme.apply_font(bmp, 17, true)
-                Theme.draw_shadow_text(bmp, right_x + right_w - 66, ry + 2, 52, 22, lv_str, 2, c[:pill_blue], nil)
+                Theme.apply_font(bmp, 17, false)
+                Theme.draw_shadow_text(bmp, right_x + 40, ry + 1, right_w - 102, 22, sp_name, 0, c[:text_main], c[:text_shadow])
+                Theme.apply_font(bmp, 16, true)
+                Theme.draw_shadow_text(bmp, right_x + right_w - 64, ry + 2, 50, 22, lv_str, 2, c[:pill_blue], nil)
 
                 # Mini HP bar
                 hp_pct = entry["hp_pct"] ? entry["hp_pct"].to_f : 1.0
                 hp_pct = 0.0 if hp_pct < 0.0
                 hp_pct = 1.0 if hp_pct > 1.0
-                bar_x = right_x + 14
-                bar_y = ry + 24
-                bar_w = right_w - 44
+                bar_x = right_x + 40
+                bar_y = ry + 23
+                bar_w = right_w - 70
                 bmp.fill_rect(bar_x, bar_y, bar_w, 5, c[:hp_track])
                 fill_w = (bar_w * hp_pct).to_i
                 hp_col = hp_pct > 0.5 ? c[:hp_green] : (hp_pct > 0.2 ? c[:hp_yellow] : c[:hp_red])
