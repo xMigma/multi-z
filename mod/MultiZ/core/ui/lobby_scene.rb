@@ -397,6 +397,14 @@ module MultiZ
           },
           {
             :kind     => :toggle,
+            :label    => es ? "Serie" : "Series",
+            :value_fn => proc { (rules["series"] == "bo3") ? MultiZ::I18n.t(:val_bo3) : MultiZ::I18n.t(:val_bo1) },
+            :on_fn    => proc { rules["series"] == "bo3" },
+            :next     => proc { rules["series"] = (rules["series"] == "bo3") ? "bo1" : "bo3" },
+            :prev     => proc { rules["series"] = (rules["series"] == "bo3") ? "bo1" : "bo3" }
+          },
+          {
+            :kind     => :toggle,
             :label    => es ? "Nivel" : "Level",
             :value_fn => proc { format_level_label(rules["level_mode"]) },
             :next     => proc {
@@ -604,99 +612,152 @@ module MultiZ
           return :disconnect
         end
 
-        local_indices  = (0...local_party_dto.length).to_a
-        remote_indices = (0...remote_party_dto.length).to_a
+        is_bo3 = (rules["series"] == "bo3")
+        target_wins = is_bo3 ? 2 : 1
+        local_wins = 0
+        peer_wins  = 0
+        game_num   = 1
 
-        if rules["team_preview"]
-          remote_summary = MultiZ::Battle::Serializer.party_summary(remote_party_dto)
-          picked = TeamPreview.select_order(
-            local_party_dto,
-            remote_summary,
-            rules["team_size"],
-            session.peer_name,
-            session
-          )
-
-          if picked.nil?
-            unless session.connected?
-              Helpers.show_message(MultiZ::I18n.t(:peer_disconnected, session.peer_name))
-              return :disconnect
+        loop do
+          session.clear_battle_queues!
+          bd = Backdrop.current
+          if bd && !bd.disposed?
+            if is_bo3
+              bd.set_status("#{session.peer_name} | Bo3 #{local_wins}-#{peer_wins}", true)
+            else
+              lbl = (MultiZ::I18n.lang == :en) ? "Connected: #{session.peer_name}" : "Conectado: #{session.peer_name}"
+              bd.set_status(lbl, true)
             end
-            session.send_msg(MultiZ::Protocol::Msg::TEAM_SELECTED, { "cancelled" => true })
-            Helpers.show_message(MultiZ::I18n.t(:cancelled), session)
-            return :retry_rules
           end
 
-          local_indices = picked
-          session.send_msg(MultiZ::Protocol::Msg::TEAM_SELECTED, { "indices" => local_indices })
+          local_indices  = (0...local_party_dto.length).to_a
+          remote_indices = (0...remote_party_dto.length).to_a
 
-          chosen_names = local_indices.map { |i| TeamPreview.pokemon_label(local_party_dto[i], false) }.join(", ")
-          wait_txt = "#{MultiZ::I18n.t(:team_preview_done, chosen_names)}\n#{MultiZ::I18n.t(:waiting_peer_ready, session.peer_name)}"
-          peer_sel = wait_for_message(session, MultiZ::Protocol::Msg::TEAM_SELECTED, wait_txt)
-          return :disconnect if peer_sel.nil?
+          if rules["team_preview"]
+            remote_summary = MultiZ::Battle::Serializer.party_summary(remote_party_dto)
+            picked = TeamPreview.select_order(
+              local_party_dto,
+              remote_summary,
+              rules["team_size"],
+              session.peer_name,
+              session
+            )
 
-          if peer_sel["cancelled"] == true
-            Helpers.show_message(MultiZ::I18n.t(:cancelled), session)
-            return :retry_rules
+            if picked.nil?
+              unless session.connected?
+                Helpers.show_message(MultiZ::I18n.t(:peer_disconnected, session.peer_name))
+                return :disconnect
+              end
+              session.send_msg(MultiZ::Protocol::Msg::TEAM_SELECTED, { "cancelled" => true })
+              Helpers.show_message(MultiZ::I18n.t(:cancelled), session)
+              return :retry_rules
+            end
+
+            local_indices = picked
+            session.send_msg(MultiZ::Protocol::Msg::TEAM_SELECTED, { "indices" => local_indices })
+
+            chosen_names = local_indices.map { |i| TeamPreview.pokemon_label(local_party_dto[i], false) }.join(", ")
+            wait_txt = "#{MultiZ::I18n.t(:team_preview_done, chosen_names)}\n#{MultiZ::I18n.t(:waiting_peer_ready, session.peer_name)}"
+            peer_sel = wait_for_message(session, MultiZ::Protocol::Msg::TEAM_SELECTED, wait_txt)
+            return :disconnect if peer_sel.nil?
+
+            if peer_sel["cancelled"] == true
+              Helpers.show_message(MultiZ::I18n.t(:cancelled), session)
+              return :retry_rules
+            end
+
+            if peer_sel["indices"].is_a?(Array) && !peer_sel["indices"].empty?
+              remote_indices = peer_sel["indices"].map { |x| x.to_i }
+            end
           end
 
-          if peer_sel["indices"].is_a?(Array) && !peer_sel["indices"].empty?
-            remote_indices = peer_sel["indices"].map { |x| x.to_i }
+          rng_seed = nil
+          if session.host?
+            rng_seed = generate_seed
+            session.send_msg(MultiZ::Protocol::Msg::BATTLE_START, {
+              "rng_seed"      => rng_seed,
+              "rules"         => rules,
+              "host_indices"  => local_indices,
+              "guest_indices" => remote_indices,
+              "game_num"      => game_num
+            })
+          else
+            start_msg = wait_for_message(
+              session,
+              MultiZ::Protocol::Msg::BATTLE_START,
+              MultiZ::I18n.t(:waiting_peer_ready, session.peer_name)
+            )
+            return :disconnect if start_msg.nil?
+
+            rng_seed = start_msg["rng_seed"].to_i & 0xFFFFFFFF
+            rng_seed = 0x12345678 if rng_seed == 0
+            if start_msg["rules"].is_a?(Hash)
+              rules = MultiZ::Protocol.normalize_rules(start_msg["rules"])
+            end
+            if start_msg["guest_indices"].is_a?(Array) && !start_msg["guest_indices"].empty?
+              local_indices = start_msg["guest_indices"].map { |x| x.to_i }
+            end
+            if start_msg["host_indices"].is_a?(Array) && !start_msg["host_indices"].empty?
+              remote_indices = start_msg["host_indices"].map { |x| x.to_i }
+            end
+          end
+
+          final_local_party  = apply_indices(local_party_dto, local_indices)
+          final_remote_party = apply_indices(remote_party_dto, remote_indices)
+
+          # Hide Lobby backdrop during battle and restore right after for outcome/rematch
+          bd = Backdrop.current
+          bd.visible = false if bd && !bd.disposed?
+          result = nil
+          begin
+            result = MultiZ::Battle::Runner.run(
+              session,
+              rules,
+              final_local_party,
+              final_remote_party,
+              remote_trainer_dto,
+              rng_seed,
+              @adapter
+            )
+          ensure
+            bd.visible = true if bd && !bd.disposed?
+          end
+
+          outcome = show_battle_outcome(session, result)
+          return :disconnect if outcome == :disconnect || !session.connected?
+
+          status = result.is_a?(Hash) ? result[:status] : nil
+          if status == :win || status == :forfeit_peer
+            local_wins += 1
+          elsif status == :lose || status == :forfeit_local
+            peer_wins += 1
+          elsif status == :draw && is_bo3
+            Helpers.show_message(MultiZ::I18n.t(:series_draw_replay, local_wins, peer_wins, session.peer_name), session)
+            return :disconnect unless session.connected?
+            next
+          end
+
+          if !is_bo3
+            return :finished
+          end
+
+          # Update header with new Bo3 score
+          if bd && !bd.disposed?
+            bd.set_status("#{session.peer_name} | Bo3 #{local_wins}-#{peer_wins}", true)
+          end
+
+          if local_wins >= target_wins
+            Helpers.show_message(MultiZ::I18n.t(:series_win, local_wins, peer_wins, session.peer_name), session)
+            return session.connected? ? :finished : :disconnect
+          elsif peer_wins >= target_wins
+            Helpers.show_message(MultiZ::I18n.t(:series_lose, local_wins, peer_wins, session.peer_name), session)
+            return session.connected? ? :finished : :disconnect
+          else
+            game_num += 1
+            Helpers.show_message(MultiZ::I18n.t(:series_next_game, local_wins, peer_wins, session.peer_name, game_num), session)
+            return :disconnect unless session.connected?
           end
         end
-
-        rng_seed = nil
-        if session.host?
-          rng_seed = generate_seed
-          session.send_msg(MultiZ::Protocol::Msg::BATTLE_START, {
-            "rng_seed"      => rng_seed,
-            "rules"         => rules,
-            "host_indices"  => local_indices,
-            "guest_indices" => remote_indices
-          })
-        else
-          start_msg = wait_for_message(
-            session,
-            MultiZ::Protocol::Msg::BATTLE_START,
-            MultiZ::I18n.t(:waiting_peer_ready, session.peer_name)
-          )
-          return :disconnect if start_msg.nil?
-
-          rng_seed = start_msg["rng_seed"].to_i & 0xFFFFFFFF
-          rng_seed = 0x12345678 if rng_seed == 0
-          if start_msg["rules"].is_a?(Hash)
-            rules = MultiZ::Protocol.normalize_rules(start_msg["rules"])
-          end
-          if start_msg["guest_indices"].is_a?(Array) && !start_msg["guest_indices"].empty?
-            local_indices = start_msg["guest_indices"].map { |x| x.to_i }
-          end
-          if start_msg["host_indices"].is_a?(Array) && !start_msg["host_indices"].empty?
-            remote_indices = start_msg["host_indices"].map { |x| x.to_i }
-          end
-        end
-
-        final_local_party  = apply_indices(local_party_dto, local_indices)
-        final_remote_party = apply_indices(remote_party_dto, remote_indices)
-
-        # Hide Lobby backdrop during battle and restore right after for outcome/rematch
-        bd = Backdrop.current
-        bd.visible = false if bd && !bd.disposed?
-        result = nil
-        begin
-          result = MultiZ::Battle::Runner.run(
-            session,
-            rules,
-            final_local_party,
-            final_remote_party,
-            remote_trainer_dto,
-            rng_seed,
-            @adapter
-          )
-        ensure
-          bd.visible = true if bd && !bd.disposed?
-        end
-
-        show_battle_outcome(session, result)
       end
 
       def show_battle_outcome(session, result)
@@ -884,6 +945,8 @@ module MultiZ
 
       def format_rules_summary(rules)
         fmt_s   = (rules["format"] == "doubles") ? MultiZ::I18n.t(:val_doubles) : MultiZ::I18n.t(:val_singles)
+        ser_s   = (rules["series"] == "bo3") ? "Bo3" : "Bo1"
+        fmt_s   = "#{fmt_s} (#{ser_s})"
         lvl_s   = format_level_label(rules["level_mode"])
         bag_s   = yes_no_label(rules["bag_items"])
         prev_s  = if rules["team_preview"]

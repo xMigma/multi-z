@@ -11,6 +11,7 @@ module MultiZ
       "language"      => "es",
       "default_rules" => {
         "format"          => "singles",
+        "series"          => "bo1",
         "level_mode"      => "actual",
         "bag_items"       => false,
         "team_preview"    => false,

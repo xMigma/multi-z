@@ -24,6 +24,7 @@ module MultiZ
     def self.normalize_rules(raw)
       h = raw.is_a?(Hash) ? raw : {}
       format = (h["format"] == "doubles") ? "doubles" : "singles"
+      series = (h["series"] == "bo3") ? "bo3" : "bo1"
       level_mode = %w[actual flat50 flat100].include?(h["level_mode"].to_s) ? h["level_mode"].to_s : "actual"
       bag_items = !!h["bag_items"]
       team_preview = !!h["team_preview"]
@@ -36,6 +37,7 @@ module MultiZ
 
       {
         "format"          => format,
+        "series"          => series,
         "level_mode"      => level_mode,
         "bag_items"       => bag_items,
         "team_preview"    => team_preview,

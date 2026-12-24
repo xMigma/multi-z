@@ -432,11 +432,13 @@ MiniRunner.test("Protocol.normalize_rules clamps invalid inputs and keeps adapte
 
   norm2 = MultiZ::Protocol.normalize_rules({
     "format"     => "doubles",
+    "series"     => "bo3",
     "level_mode" => "flat50",
     "team_size"  => 4,
     "turn_timer" => 60
   })
   MiniRunner.assert_equal("doubles", norm2["format"])
+  MiniRunner.assert_equal("bo3", norm2["series"])
   MiniRunner.assert_equal("flat50", norm2["level_mode"])
   MiniRunner.assert_equal(4, norm2["team_size"])
   MiniRunner.assert_equal(60, norm2["turn_timer"])
