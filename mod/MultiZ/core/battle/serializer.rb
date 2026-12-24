@@ -426,8 +426,8 @@ module MultiZ
           clone = clone_pokemon(orig)
           next if clone.nil? || pokemon_egg?(clone)
 
-          clone.makeUnmega   if clone.respond_to?(:makeUnmega)
-          clone.makeUnprimal if clone.respond_to?(:makeUnprimal)
+          (clone.makeUnmega rescue nil)   if clone.respond_to?(:makeUnmega)
+          (clone.makeUnprimal rescue nil) if clone.respond_to?(:makeUnprimal)
 
           if target_level
             if defined?(PBExperience) && clone.respond_to?(:growthrate) && clone.respond_to?(:exp=)
@@ -447,9 +447,14 @@ module MultiZ
         prepared
       end
 
-      # Returns sanitized, JSON-safe party DTO array ready for Msg::PARTY_OFFER
-      # and TeamPreview, without mutating the original party.
+      # Returns cloned, egg-filtered, healed, level-normalized Pokémon objects
+      # without mutating the original party.
       def self.prepare_party_for_rules(party, rules = nil)
+        prepare_party_objects_for_rules(party, rules)
+      end
+
+      # Convenience helper returning JSON-safe party DTO array directly.
+      def self.prepare_party_dto_for_rules(party, rules = nil)
         serialize_party(prepare_party_objects_for_rules(party, rules))
       end
 
