@@ -453,12 +453,33 @@ module MultiZ
       def pbCommandPhase
         install_scene_frame_hook!
 
-        # Reset choices for all 4 slots
+        @scene.pbBeginCommandPhase if @scene && @scene.respond_to?(:pbBeginCommandPhase)
+        @scene.pbResetCommandIndices if @scene && @scene.respond_to?(:pbResetCommandIndices)
+
+        # Reset choices ONLY for slots that can show commands or are fainted
+        # (preserves locked multi-turn moves like Outrage / Fly / SolarBeam / Recharge).
         4.times do |i|
-          if respond_to?(:pbClearChoice)
-            pbClearChoice(i)
-          else
-            @choices[i] = [0, 0, nil, -1]
+          if @battlers[i] && @battlers[i].respond_to?(:effects) && defined?(PBEffects::SkipTurn)
+            @battlers[i].effects[PBEffects::SkipTurn] = false
+          end
+          can_show = !respond_to?(:pbCanShowCommands?) || pbCanShowCommands?(i)
+          is_fainted = @battlers[i].nil? || @battlers[i].isFainted?
+          if can_show || is_fainted
+            if respond_to?(:pbClearChoice)
+              pbClearChoice(i)
+            else
+              @choices[i] = [0, 0, nil, -1]
+            end
+          end
+        end
+
+        # Reset pending Mega Evolution selections for this round
+        if defined?(@megaEvolution) && @megaEvolution.is_a?(Array)
+          @megaEvolution.each do |side_arr|
+            next unless side_arr.is_a?(Array)
+            side_arr.each_with_index do |val, idx|
+              side_arr[idx] = -1 if val.is_a?(Integer) && val >= 0
+            end
           end
         end
 
@@ -476,15 +497,22 @@ module MultiZ
               pos += 1
               next
             end
+            if @choices[slot] && @choices[slot][0].to_i != 0
+              pos += 1
+              next
+            end
 
             cmd = pbCommandMenu(slot)
             if cmd == 0 # Fight
-              if pbFightMenu(slot)
+              if pvp_choose_fight_command(slot)
                 pos += 1
               end
+            elsif cmd != 0 && battler.respond_to?(:effects) && defined?(PBEffects::SkyDrop) &&
+                  battler.effects[PBEffects::SkyDrop]
+              show_battle_message("#{battler.pbThis(true)} no puede liberarse de Caída Libre!")
             elsif cmd == 1 # Bag
               if @pvp_rules["bag_items"]
-                if pbItemMenu(slot)
+                if pvp_choose_item_command(slot)
                   pos += 1
                 end
               else
@@ -506,6 +534,11 @@ module MultiZ
               if pos > 0
                 pos -= 1
                 prev_slot = local_slots[pos]
+                if @choices[prev_slot] && @choices[prev_slot][0] == 3 &&
+                   defined?($PokemonBag) && $PokemonBag && $PokemonBag.respond_to?(:pbCanStore?) &&
+                   $PokemonBag.pbCanStore?(@choices[prev_slot][1])
+                  $PokemonBag.pbStoreItem(@choices[prev_slot][1])
+                end
                 if respond_to?(:pbClearChoice)
                   pbClearChoice(prev_slot)
                 else
@@ -542,6 +575,55 @@ module MultiZ
         apply_remote_commands(remote_payload)
       end
 
+      # Essentials v16 Fight selection (uses @scene.pbFightMenu + pbRegisterMove + pbChooseTarget).
+      def pvp_choose_fight_command(slot)
+        if respond_to?(:pbCanShowFightMenu?) && !pbCanShowFightMenu?(slot)
+          pbAutoChooseMove(slot) if respond_to?(:pbAutoChooseMove)
+          return true
+        end
+        if respond_to?(:pbAutoFightMenu) && pbAutoFightMenu(slot)
+          return true
+        end
+        loop do
+          move_idx = if @scene && @scene.respond_to?(:pbFightMenu)
+                       @scene.pbFightMenu(slot)
+                     else
+                       -1
+                     end
+          if move_idx.nil? || move_idx < 0
+            clear_local_mega_registration(slot)
+            return false
+          end
+          next if respond_to?(:pbRegisterMove) && !pbRegisterMove(slot, move_idx)
+          if @doublebattle && @battlers[slot] && @battlers[slot].respond_to?(:moves) &&
+             @battlers[slot].respond_to?(:pbTarget) && defined?(PBTargets)
+            thismove = @battlers[slot].moves[move_idx]
+            target = thismove ? @battlers[slot].pbTarget(thismove) : -1
+            if target == PBTargets::SingleNonUser
+              chosen_target = @scene.pbChooseTarget(slot, target)
+              next if chosen_target.nil? || chosen_target < 0
+              pbRegisterTarget(slot, chosen_target) if respond_to?(:pbRegisterTarget)
+            elsif defined?(PBTargets::UserOrPartner) && target == PBTargets::UserOrPartner
+              chosen_target = @scene.pbChooseTarget(slot, target)
+              next if chosen_target.nil? || chosen_target < 0 || (chosen_target & 1) == 1
+              pbRegisterTarget(slot, chosen_target) if respond_to?(:pbRegisterTarget)
+            end
+          end
+          return true
+        end
+      end
+
+      # Essentials v16 Bag Item selection (pbItemMenu returns [item_id, target_idx]).
+      def pvp_choose_item_command(slot)
+        item = pbItemMenu(slot)
+        if item.is_a?(Array) && item[0].to_i > 0
+          return !!pbRegisterItem(slot, item[0], item[1]) if respond_to?(:pbRegisterItem)
+          @choices[slot] = [3, item[0].to_i, item[1].nil? ? -1 : item[1].to_i, -1]
+          return true
+        end
+        false
+      end
+
       # Encode local player's chosen commands for the wire protocol.
       def encode_local_commands
         cmds = []
@@ -566,6 +648,9 @@ module MultiZ
             extra  = choice[3].nil? ? -1 : choice[3].to_i
           end
 
+          locked = @battlers[slot] && !@battlers[slot].isFainted? &&
+                   respond_to?(:pbCanShowCommands?) && !pbCanShowCommands?(slot)
+
           entry = {
             "slot"   => slot,
             "kind"   => kind,
@@ -573,6 +658,7 @@ module MultiZ
             "target" => target,
             "mega"   => mega
           }
+          entry["locked"] = true if locked
           entry["extra"] = extra if kind == 3
           cmds << entry
         end
@@ -590,6 +676,7 @@ module MultiZ
           next unless cmd.is_a?(Hash)
           sender_slot = cmd["slot"].to_i
           opp_slot    = local_to_remote_slot(sender_slot)
+          next if cmd["locked"] && @choices[opp_slot] && @choices[opp_slot][0].to_i != 0
           kind        = cmd["kind"].to_i
           idx         = cmd["idx"].to_i
           target      = cmd["target"].nil? ? -1 : cmd["target"].to_i
@@ -748,15 +835,25 @@ module MultiZ
 
           # 3. Send out all replacements in canonical side order so entry
           # hazards and switch-in abilities trigger identically on both clients.
-          sent_any = false
+          switched = []
           canonical_switch_order.each do |idx|
             party_idx = local_picks.key?(idx) ? local_picks[idx] : remote_picks[idx]
             next if party_idx.nil?
-            sent_any = true
             execute_pvp_switch_in(idx, party_idx)
+            switched << idx
           end
 
-          break unless sent_any
+          if !switched.empty? && respond_to?(:pbPriority)
+            @usepriority = false
+            prio = pbPriority(true)
+            prio.each do |b|
+              if b && switched.include?(b.index) && b.respond_to?(:pbAbilitiesOnSwitchIn)
+                b.pbAbilitiesOnSwitchIn(true)
+              end
+            end
+          end
+
+          break if switched.empty?
         end
       end
 
@@ -1194,7 +1291,18 @@ module MultiZ
       end
 
       def execute_pvp_switch_in(battler_idx, party_idx)
-        if respond_to?(:pbReplace)
+        if respond_to?(:pbRecallAndReplace)
+          newpokename = party_idx
+          if respond_to?(:pbParty) && respond_to?(:pbGetLastPokeInTeam) &&
+             defined?(PBAbilities) && defined?(isConst?)
+            party = pbParty(battler_idx)
+            if party && party[party_idx] &&
+               isConst?(party[party_idx].ability, PBAbilities, :ILLUSION)
+              newpokename = pbGetLastPokeInTeam(battler_idx)
+            end
+          end
+          pbRecallAndReplace(battler_idx, party_idx, newpokename, false, false)
+        elsif respond_to?(:pbReplace)
           pbReplace(battler_idx, party_idx, false)
           pbOnActiveOne(@battlers[battler_idx]) if respond_to?(:pbOnActiveOne)
         elsif respond_to?(:pvp_apply_switch)
@@ -1314,7 +1422,11 @@ module MultiZ
             if defined?(pbBattleAnimation)
               bgm = (adapter && adapter.respond_to?(:battle_bgm)) ? adapter.battle_bgm : nil
               pbBattleAnimation(bgm) do
-                decision = battle.pbStartBattle(true)
+                if defined?(pbSceneStandby)
+                  pbSceneStandby { decision = battle.pbStartBattle(true) }
+                else
+                  decision = battle.pbStartBattle(true)
+                end
               end
             else
               decision = battle.pbStartBattle(true)
