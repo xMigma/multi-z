@@ -21,6 +21,7 @@ module MultiZ
     "adapters/base.rb",
     "adapters/essentials_v16.rb",
     "adapters/pokemon_z.rb",
+    "core/ui/theme.rb",
     "core/ui/helpers.rb",
     "core/ui/team_preview.rb",
     "core/ui/lobby_scene.rb"

@@ -39,32 +39,59 @@ module MultiZ
           return
         end
 
+        backdrop = Helpers.can_use_canvas_ui? ? Backdrop.new : nil
+        Backdrop.current = backdrop
         last_choice = 0
-        loop do
-          lang_label = (MultiZ::I18n.lang == :es) ? MultiZ::I18n.t(:lang_name_es) : MultiZ::I18n.t(:lang_name_en)
-          title = MultiZ::I18n.t(:title_main, MultiZ::Version::MOD_VERSION)
-          cmds = [
-            MultiZ::I18n.t(:cmd_host),
-            MultiZ::I18n.t(:cmd_join),
-            MultiZ::I18n.t(:cmd_language, lang_label),
-            MultiZ::I18n.t(:cmd_cancel)
-          ]
-          choice = Helpers.show_commands(title, cmds, last_choice)
-          case choice
-          when 0
-            last_choice = 0
-            run_host_flow
-          when 1
-            last_choice = 1
-            run_join_flow
-          when 2
-            last_choice = 2
-            new_lang = MultiZ::I18n.toggle_lang!
-            @config.language = new_lang.to_s
-            @config.save
-          else
-            break
+        begin
+          loop do
+            backdrop.set_status(nil, false) if backdrop && !backdrop.disposed?
+            backdrop.refresh! if backdrop && !backdrop.disposed?
+
+            lang_label = (MultiZ::I18n.lang == :es) ? MultiZ::I18n.t(:lang_name_es) : MultiZ::I18n.t(:lang_name_en)
+            es = (MultiZ::I18n.lang == :es)
+            items = [
+              {
+                :title    => MultiZ::I18n.t(:cmd_host),
+                :subtitle => es ? "Abre una sala TCP y elige las reglas" : "Open a TCP room and pick rules"
+              },
+              {
+                :title    => MultiZ::I18n.t(:cmd_join),
+                :subtitle => es ? "Conecta a la IP y puerto del Host" : "Connect to Host IP and port"
+              },
+              {
+                :title    => MultiZ::I18n.t(:cmd_language, lang_label),
+                :subtitle => es ? "Cambiar el idioma de los menús" : "Switch menu language"
+              },
+              {
+                :title    => MultiZ::I18n.t(:cmd_cancel),
+                :subtitle => es ? "Volver a tu partida" : "Return to your game"
+              }
+            ]
+
+            party_preview = build_local_party_preview
+            tname = (defined?($Trainer) && $Trainer && $Trainer.respond_to?(:name)) ? $Trainer.name.to_s : "Player"
+            last_ep = "#{@config.last_ip}:#{@config.last_port}"
+
+            choice = Helpers.show_main_lobby(items, party_preview, tname, last_ep, last_choice)
+            case choice
+            when 0
+              last_choice = 0
+              run_host_flow
+            when 1
+              last_choice = 1
+              run_join_flow
+            when 2
+              last_choice = 2
+              new_lang = MultiZ::I18n.toggle_lang!
+              @config.language = new_lang.to_s
+              @config.save
+            else
+              break
+            end
           end
+        ensure
+          backdrop.dispose if backdrop && !backdrop.disposed?
+          Backdrop.current = nil
         end
       end
 
@@ -199,6 +226,12 @@ module MultiZ
       def run_connected_session(session)
         return unless run_handshake(session)
 
+        bd = Backdrop.current
+        if bd && !bd.disposed?
+          lbl = (MultiZ::I18n.lang == :en) ? "Connected: #{session.peer_name}" : "Conectado: #{session.peer_name}"
+          bd.set_status(lbl, true)
+        end
+
         if session.host?
           Helpers.show_message(MultiZ::I18n.t(:connected_to, session.peer_name), session)
           return unless session.connected?
@@ -220,6 +253,9 @@ module MultiZ
           # Quick Rematch negotiation
           break unless negotiate_rematch(session)
         end
+      ensure
+        bd = Backdrop.current
+        bd.set_status(nil, false) if bd && !bd.disposed?
       end
 
       #-------------------------------------------------------------------------
@@ -308,99 +344,144 @@ module MultiZ
       end
 
       def host_rules_menu(session, rules, extra_defs)
-        cmd_idx = 0
-        loop do
-          cmds = []
-          actions = []
-
-          # 0: Format (Singles / Doubles)
-          fmt_lbl = (rules["format"] == "doubles") ? MultiZ::I18n.t(:val_doubles) : MultiZ::I18n.t(:val_singles)
-          cmds << MultiZ::I18n.t(:rules_format, fmt_lbl)
-          actions << proc {
-            rules["format"] = (rules["format"] == "doubles") ? "singles" : "doubles"
-          }
-
-          # 1: Level mode (Actual / Flat 50 / Flat 100)
-          lvl_lbl = format_level_label(rules["level_mode"])
-          cmds << MultiZ::I18n.t(:rules_level, lvl_lbl)
-          actions << proc {
-            rules["level_mode"] = case rules["level_mode"]
-                                  when "actual"  then "flat50"
-                                  when "flat50"  then "flat100"
-                                  else "actual"
-                                  end
-          }
-
-          # 2: Bag items
-          cmds << MultiZ::I18n.t(:rules_bag, yes_no_label(rules["bag_items"]))
-          actions << proc {
-            rules["bag_items"] = !rules["bag_items"]
-          }
-
-          # 3: Team Preview
-          cmds << MultiZ::I18n.t(:rules_preview, yes_no_label(rules["team_preview"]))
-          actions << proc {
-            rules["team_preview"] = !rules["team_preview"]
-          }
-
-          # 4: Team Size (3 / 4 / 6)
-          cmds << MultiZ::I18n.t(:rules_team_size, rules["team_size"])
-          actions << proc {
-            rules["team_size"] = case rules["team_size"].to_i
-                                 when 6 then 3
-                                 when 3 then 4
-                                 else 6
-                                 end
-          }
-
-          # 5: Turn Timer (Off / 30 / 60 / 90)
-          cmds << MultiZ::I18n.t(:rules_timer, format_timer_label(rules["turn_timer"]))
-          actions << proc {
-            rules["turn_timer"] = case rules["turn_timer"].to_i
-                                  when 0  then 30
-                                  when 30 then 60
-                                  when 60 then 90
-                                  else 0
-                                  end
-          }
-
-          # Dynamic adapter rule toggles (e.g. Pokemon Z Inverse Battle / No Crits)
-          extra_defs.each do |defn|
-            key = defn[:key].to_s
-            label_key = defn[:label_key]
-            cur_val = !!rules["adapter_options"][key]
-            cmds << MultiZ::I18n.t(label_key, yes_no_label(cur_val))
-            actions << proc {
-              rules["adapter_options"][key] = !rules["adapter_options"][key]
+        es = (MultiZ::I18n.lang == :es)
+        rows = [
+          {
+            :kind     => :toggle,
+            :label    => es ? "Formato" : "Format",
+            :value_fn => proc { (rules["format"] == "doubles") ? MultiZ::I18n.t(:val_doubles) : MultiZ::I18n.t(:val_singles) },
+            :next     => proc { rules["format"] = (rules["format"] == "doubles") ? "singles" : "doubles" },
+            :prev     => proc { rules["format"] = (rules["format"] == "doubles") ? "singles" : "doubles" }
+          },
+          {
+            :kind     => :toggle,
+            :label    => es ? "Nivel" : "Level",
+            :value_fn => proc { format_level_label(rules["level_mode"]) },
+            :next     => proc {
+              rules["level_mode"] = case rules["level_mode"]
+                                    when "actual"  then "flat50"
+                                    when "flat50"  then "flat100"
+                                    else "actual"
+                                    end
+            },
+            :prev     => proc {
+              rules["level_mode"] = case rules["level_mode"]
+                                    when "actual"  then "flat100"
+                                    when "flat100" then "flat50"
+                                    else "actual"
+                                    end
             }
-          end
+          },
+          {
+            :kind     => :toggle,
+            :label    => es ? "Objetos de mochila" : "Bag Items",
+            :value_fn => proc { yes_no_label(rules["bag_items"]) },
+            :on_fn    => proc { !!rules["bag_items"] },
+            :next     => proc { rules["bag_items"] = !rules["bag_items"] }
+          },
+          {
+            :kind     => :toggle,
+            :label    => "Team Preview",
+            :value_fn => proc { yes_no_label(rules["team_preview"]) },
+            :on_fn    => proc { !!rules["team_preview"] },
+            :next     => proc { rules["team_preview"] = !rules["team_preview"] }
+          },
+          {
+            :kind     => :toggle,
+            :label    => es ? "Tamaño equipo" : "Team Size",
+            :value_fn => proc { "#{rules['team_size']}v#{rules['team_size']}" },
+            :next     => proc {
+              rules["team_size"] = case rules["team_size"].to_i
+                                   when 6 then 3
+                                   when 3 then 4
+                                   else 6
+                                   end
+            },
+            :prev     => proc {
+              rules["team_size"] = case rules["team_size"].to_i
+                                   when 6 then 4
+                                   when 4 then 3
+                                   else 6
+                                   end
+            }
+          },
+          {
+            :kind     => :toggle,
+            :label    => es ? "Temporizador" : "Turn Timer",
+            :value_fn => proc { format_timer_label(rules["turn_timer"]) },
+            :on_fn    => proc { rules["turn_timer"].to_i > 0 },
+            :next     => proc {
+              rules["turn_timer"] = case rules["turn_timer"].to_i
+                                    when 0  then 30
+                                    when 30 then 60
+                                    when 60 then 90
+                                    else 0
+                                    end
+            },
+            :prev     => proc {
+              rules["turn_timer"] = case rules["turn_timer"].to_i
+                                    when 0  then 90
+                                    when 90 then 60
+                                    when 60 then 30
+                                    else 0
+                                    end
+            }
+          }
+        ]
 
-          start_idx = cmds.length
-          cmds << MultiZ::I18n.t(:rules_start)
-          disconnect_idx = cmds.length
-          cmds << MultiZ::I18n.t(:rules_disconnect)
+        extra_defs.each do |defn|
+          key = defn[:key].to_s
+          raw_lbl = MultiZ::I18n.t(defn[:label_key], "").sub(/:\s*\z/, "")
+          rows << {
+            :kind     => :toggle,
+            :label    => raw_lbl,
+            :value_fn => proc { yes_no_label(rules["adapter_options"][key]) },
+            :on_fn    => proc { !!rules["adapter_options"][key] },
+            :next     => proc { rules["adapter_options"][key] = !rules["adapter_options"][key] }
+          }
+        end
 
-          choice = Helpers.show_commands(MultiZ::I18n.t(:rules_title), cmds, cmd_idx, session)
+        rows << { :kind => :start,      :label => MultiZ::I18n.t(:rules_start) }
+        rows << { :kind => :disconnect, :label => MultiZ::I18n.t(:rules_disconnect) }
+
+        loop do
+          action = Helpers.show_rules_table(rows, session)
           unless session.connected?
             Helpers.show_message(MultiZ::I18n.t(:peer_disconnected, session.peer_name))
             return nil
           end
 
-          if choice < 0 || choice == disconnect_idx
-            return nil
-          elsif choice == start_idx
-            cmd_idx = start_idx
+          if action == :start
             if rules["format"] == "doubles" && !has_usable_party?(2)
               Helpers.show_message(MultiZ::I18n.t(:err_need_two_doubles), session)
               return nil unless session.connected?
               next
             end
             return rules
-          elsif actions[choice]
-            cmd_idx = choice
-            actions[choice].call
+          else
+            return nil
           end
         end
+      end
+
+      def build_local_party_preview
+        return [] unless defined?($Trainer) && $Trainer && $Trainer.respond_to?(:party) && $Trainer.party.is_a?(Array)
+        out = []
+        $Trainer.party.each do |pkmn|
+          next unless pkmn
+          next if MultiZ::Battle::Serializer.pokemon_egg?(pkmn)
+          hp = pkmn.respond_to?(:hp) ? pkmn.hp.to_i : 1
+          thp = pkmn.respond_to?(:totalhp) ? pkmn.totalhp.to_i : 1
+          thp = 1 if thp <= 0
+          out << {
+            "species" => pkmn.respond_to?(:species) ? pkmn.species.to_i : 0,
+            "name"    => pkmn.respond_to?(:name) ? pkmn.name.to_s : "",
+            "level"   => pkmn.respond_to?(:level) ? pkmn.level.to_i : 1,
+            "item"    => pkmn.respond_to?(:item) ? pkmn.item.to_i : 0,
+            "hp_pct"  => hp.to_f / thp.to_f
+          }
+        end
+        out
       end
 
       #-------------------------------------------------------------------------
@@ -555,15 +636,23 @@ module MultiZ
         final_local_party  = apply_indices(local_party_dto, local_indices)
         final_remote_party = apply_indices(remote_party_dto, remote_indices)
 
-        result = MultiZ::Battle::Runner.run(
-          session,
-          rules,
-          final_local_party,
-          final_remote_party,
-          remote_trainer_dto,
-          rng_seed,
-          @adapter
-        )
+        # Hide Lobby backdrop during battle and restore right after for outcome/rematch
+        bd = Backdrop.current
+        bd.visible = false if bd && !bd.disposed?
+        result = nil
+        begin
+          result = MultiZ::Battle::Runner.run(
+            session,
+            rules,
+            final_local_party,
+            final_remote_party,
+            remote_trainer_dto,
+            rng_seed,
+            @adapter
+          )
+        ensure
+          bd.visible = true if bd && !bd.disposed?
+        end
 
         show_battle_outcome(session, result)
       end

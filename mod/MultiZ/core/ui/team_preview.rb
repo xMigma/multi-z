@@ -1,14 +1,13 @@
 #===============================================================================
 # MultiZ/core/ui/team_preview.rb
-# Interactive Team Preview selector: displays opponent's species + levels and
-# lets the local player choose `count` Pokemon in exact battle order.
+# Classic side-by-side Team Preview selector: Left = Opponent's team,
+# Right = Local party with interactive cursor and numbered #1/#2/#3 badges.
 # 100% compatible with Ruby 1.8.7 and Ruby 3.x.
 #===============================================================================
 
 module MultiZ
   module UI
     class TeamPreview
-      # Resolve a human-readable species name from an Essentials species ID.
       def self.species_name(species_id, fallback_name = nil)
         sid = species_id.to_i
         if defined?(PBSpecies) && PBSpecies.respond_to?(:getName)
@@ -22,7 +21,6 @@ module MultiZ
         "##{sid}"
       end
 
-      # Resolve item name when Essentials PBItems is available.
       def self.item_name(item_id)
         iid = item_id.to_i
         return nil if iid <= 0
@@ -40,7 +38,6 @@ module MultiZ
         (MultiZ::I18n.lang == :es) ? "Nv." : "Lv."
       end
 
-      # Compact label for a single Pokemon hash (used for local selection & summary).
       def self.pokemon_label(pkmn_hash, include_item = false)
         return "???" unless pkmn_hash.is_a?(Hash)
         sp = species_name(pkmn_hash["species"], pkmn_hash["name"])
@@ -58,7 +55,6 @@ module MultiZ
         base
       end
 
-      # Build a compact multi-line summary of the opponent's species + levels.
       def self.format_remote_summary(remote_party_summary)
         return "" unless remote_party_summary.is_a?(Array) && !remote_party_summary.empty?
         entries = remote_party_summary.map { |p| pokemon_label(p, false) }
@@ -72,122 +68,175 @@ module MultiZ
         lines.join("\n")
       end
 
-      # Lets player pick `count = [team_size, local_party_hashes.length].min`
-      # Pokemon in exact battle order without duplicates.
-      # Returns Array of selected indices (e.g. [2, 0, 4]), or nil on cancel/disconnect.
       def self.select_order(local_party_hashes, remote_party_summary, team_size, peer_name, session = nil)
         return nil unless local_party_hashes.is_a?(Array) && !local_party_hashes.empty?
         count = [team_size.to_i, local_party_hashes.length].min
         return nil if count <= 0
 
-        if Helpers.can_use_custom_windows? && defined?(Window_UnformattedTextPokemon)
-          select_order_rich(local_party_hashes, remote_party_summary, count, peer_name, session)
+        if Helpers.can_use_canvas_ui?
+          select_order_canvas(local_party_hashes, remote_party_summary, count, peer_name, session)
         else
           select_order_simple(local_party_hashes, remote_party_summary, count, peer_name, session)
         end
       end
 
-      # Rich 3-pane layout: opponent team banner on top, local party picker in middle,
-      # current selection progress on bottom. Pressing B undoes the previous pick
-      # (or cancels Team Preview when nothing is picked yet).
-      def self.select_order_rich(local_party_hashes, remote_party_summary, count, peer_name, session)
-        viewport = nil
-        opp_win = nil
-        msg_win = nil
-        cmd_win = nil
+      # Side-by-side classic DS split screen: Opponent (Left) vs Local Party (Right).
+      def self.select_order_canvas(local_party_hashes, remote_party_summary, count, peer_name, session)
+        bd = Backdrop.current
+        if bd && !bd.disposed?
+          bd.set_footer(
+            (MultiZ::I18n.lang == :en) ?
+              "[Up/Down] Move    [Z/Enter] Pick (#{count})    [X/Esc] Undo / Cancel" :
+              "[Arriba/Abajo] Mover    [Z/Enter] Elegir (#{count})    [X/Esc] Deshacer / Cancelar"
+          )
+        end
+
+        vp = nil
+        sp = nil
         selected = []
+        cursor = 0
+        opp_list = remote_party_summary.is_a?(Array) ? remote_party_summary : []
 
         begin
-          viewport = Helpers.create_overlay_viewport(99998)
+          w = Graphics.width
+          h = Graphics.height
+          vp = Helpers.create_overlay_viewport(99996)
+          sp = Sprite.new(vp)
+          sp.bitmap = Bitmap.new(w, h)
 
-          opp_header = MultiZ::I18n.t(:team_preview_title, peer_name, count)
-          opp_body = format_remote_summary(remote_party_summary)
-          opp_text = (opp_body == "") ? opp_header : "#{opp_header}\n#{opp_body}"
+          redraw = proc do
+            bmp = sp.bitmap
+            bmp.clear
+            c = Theme.colors
+            top_y = Backdrop::HEADER_H + 10
+            panel_h = h - Backdrop::HEADER_H - Backdrop::FOOTER_H - 20
+            gap = 10
+            col_w = ((w - 24 - gap) / 2).to_i
+            left_x = 12
+            right_x = left_x + col_w + gap
+            hdr_h = 28
 
-          opp_win = Window_UnformattedTextPokemon.new("")
-          opp_win.viewport = viewport if viewport
-          opp_win.z = 99999
-          opp_win.x = 0
-          opp_win.y = 0
-          opp_win.width = Graphics.width
-          opp_win.height = [112, (Graphics.height * 0.34).to_i].min
-          opp_win.text = opp_text
+            # Left panel: Opponent team
+            Theme.draw_panel(bmp, left_x, top_y, col_w, panel_h)
+            bmp.fill_rect(left_x + 3, top_y + 3, col_w - 6, hdr_h, c[:panel_hdr_bg])
+            bmp.fill_rect(left_x + 3, top_y + 3 + hdr_h, col_w - 6, 1, c[:panel_inner])
+            Theme.apply_font(bmp, 16, true)
+            opp_title = (MultiZ::I18n.lang == :en) ? "Opponent: #{peer_name}" : "Rival: #{peer_name}"
+            Theme.draw_shadow_text(bmp, left_x + 10, top_y + 7, col_w - 20, 20, opp_title, 0, c[:text_main], c[:text_shadow])
 
-          msg_win = Helpers.create_instant_message_window("", viewport)
-          msg_win.z = 99999 if msg_win
+            row_y0 = top_y + hdr_h + 10
+            row_h = 38
+            6.times do |i|
+              ry = row_y0 + i * row_h
+              break if ry + row_h > top_y + panel_h - 6
+              entry = opp_list[i]
+              if entry
+                bg = (i % 2 == 0) ? c[:panel_bg] : c[:row_alt]
+                bmp.fill_rect(left_x + 8, ry, col_w - 16, row_h - 4, bg)
+                bmp.fill_rect(left_x + 8, ry + row_h - 5, col_w - 16, 1, c[:panel_inner])
+                sp_name = species_name(entry["species"], entry["name"])
+                lv_str  = "#{level_prefix}#{entry['level'].to_i}"
+                Theme.apply_font(bmp, 18, false)
+                Theme.draw_shadow_text(bmp, left_x + 14, ry + 6, col_w - 82, 24, sp_name, 0, c[:text_main], c[:text_shadow])
+                Theme.apply_font(bmp, 17, true)
+                Theme.draw_shadow_text(bmp, left_x + col_w - 66, ry + 7, 52, 22, lv_str, 2, c[:text_muted], nil)
+              else
+                Theme.apply_font(bmp, 16, false)
+                Theme.draw_shadow_text(bmp, left_x + 14, ry + 7, col_w - 28, 20, "-", 0, c[:text_muted], nil)
+              end
+            end
+
+            # Right panel: Local team picker
+            Theme.draw_panel(bmp, right_x, top_y, col_w, panel_h)
+            bmp.fill_rect(right_x + 3, top_y + 3, col_w - 6, hdr_h, c[:panel_hdr_bg])
+            bmp.fill_rect(right_x + 3, top_y + 3 + hdr_h, col_w - 6, 1, c[:panel_inner])
+            Theme.apply_font(bmp, 16, true)
+            pick_title = (MultiZ::I18n.lang == :en) ?
+              "Pick Order (#{selected.length}/#{count})" :
+              "Elige Orden (#{selected.length}/#{count})"
+            Theme.draw_shadow_text(bmp, right_x + 10, top_y + 7, col_w - 20, 20, pick_title, 0, c[:pill_blue], c[:text_shadow])
+
+            local_party_hashes.each_with_index do |entry, i|
+              ry = row_y0 + i * row_h
+              break if ry + row_h > top_y + panel_h - 6
+              sel_pos = selected.index(i)
+              focused = (i == cursor)
+
+              if focused
+                Theme.draw_pill(bmp, right_x + 8, ry, col_w - 16, row_h - 4, c[:sel_bg], c[:sel_border])
+                bmp.fill_rect(right_x + 9, ry + 1, 4, row_h - 6, c[:cursor_accent])
+              elsif !sel_pos.nil?
+                Theme.draw_pill(bmp, right_x + 8, ry, col_w - 16, row_h - 4, c[:pill_green_bg], c[:pill_green])
+              else
+                bg = (i % 2 == 0) ? c[:panel_bg] : c[:row_alt]
+                bmp.fill_rect(right_x + 8, ry, col_w - 16, row_h - 4, bg)
+              end
+
+              # Order badge (#1, #2, #3...)
+              badge_x = right_x + 16
+              badge_y = ry + 6
+              if !sel_pos.nil?
+                Theme.draw_pill(bmp, badge_x, badge_y, 26, 22, c[:pill_blue])
+                Theme.apply_font(bmp, 15, true)
+                Theme.draw_shadow_text(bmp, badge_x, badge_y + 1, 26, 20, "##{sel_pos + 1}", 1, c[:text_white], c[:text_wshadow])
+              else
+                Theme.draw_pill(bmp, badge_x, badge_y, 26, 22, c[:pill_muted], c[:panel_inner])
+                Theme.apply_font(bmp, 14, false)
+                Theme.draw_shadow_text(bmp, badge_x, badge_y + 2, 26, 18, "-", 1, c[:text_muted], nil)
+              end
+
+              sp_name = species_name(entry["species"], entry["name"])
+              lv_str  = "#{level_prefix}#{entry['level'].to_i}"
+              Theme.apply_font(bmp, 18, focused)
+              Theme.draw_shadow_text(bmp, right_x + 48, ry + 6, col_w - 114, 24, sp_name, 0, c[:text_main], c[:text_shadow])
+              Theme.apply_font(bmp, 17, true)
+              Theme.draw_shadow_text(bmp, right_x + col_w - 66, ry + 7, 52, 22, lv_str, 2, c[:pill_blue], nil)
+            end
+          end
+
+          redraw.call
+          Helpers.pump_frame
 
           while selected.length < count
-            remaining = []
-            0.upto(local_party_hashes.length - 1) do |idx|
-              remaining << idx unless selected.include?(idx)
+            Helpers.pump_frame
+            if session && !session.poll
+              return nil
             end
-            break if remaining.empty?
-
-            chosen_str = if selected.empty?
-                           "-"
-                         else
-                           selected.map { |i| species_name(local_party_hashes[i]["species"], local_party_hashes[i]["name"]) }.join(", ")
-                         end
-            msg_win.text = MultiZ::I18n.t(:team_preview_pick, selected.length + 1, chosen_str) if msg_win
-
-            cmds = remaining.map do |idx|
-              "#{idx + 1}. #{pokemon_label(local_party_hashes[idx], true)}"
-            end
-
-            Helpers.dispose_safe(cmd_win)
-            cmd_win = Window_CommandPokemon.new(cmds)
-            cmd_win.viewport = viewport if viewport
-            cmd_win.z = 100000
-            cmd_win.width = [cmd_win.width, Graphics.width].min
-            cmd_win.x = Graphics.width - cmd_win.width
-            top_y = opp_win.height
-            bottom_y = msg_win ? msg_win.y : Graphics.height
-            avail_h = bottom_y - top_y
-            avail_h = 64 if avail_h < 64
-            cmd_win.height = avail_h if cmd_win.height > avail_h
-            cmd_win.y = top_y
-            cmd_win.index = 0
-
-            picked_idx = nil
-            cancelled_step = false
-            loop do
-              Helpers.pump_frame(opp_win, msg_win, cmd_win)
-              if session && !session.poll
-                return nil
-              end
-              if Helpers.input_triggered?(:B)
-                Helpers.play_cancel_se
-                cancelled_step = true
-                break
-              elsif Helpers.input_triggered?(:C)
-                Helpers.play_decision_se
-                picked_idx = remaining[cmd_win.index]
-                break
-              end
-              sleep(0.01) unless defined?(Graphics)
-            end
-
-            if cancelled_step
+            if Helpers.input_triggered?(:B)
+              Helpers.play_cancel_se
               if selected.empty?
                 return nil
               else
                 selected.pop
+                redraw.call
               end
-            elsif !picked_idx.nil?
-              selected << picked_idx
+            elsif Helpers.input_repeated?(:DOWN)
+              Helpers.play_cursor_se
+              cursor = (cursor + 1) % local_party_hashes.length
+              redraw.call
+            elsif Helpers.input_repeated?(:UP)
+              Helpers.play_cursor_se
+              cursor = (cursor - 1 + local_party_hashes.length) % local_party_hashes.length
+              redraw.call
+            elsif Helpers.input_triggered?(:C)
+              if selected.include?(cursor)
+                Helpers.play_cancel_se
+              else
+                Helpers.play_decision_se
+                selected << cursor
+                redraw.call
+              end
             end
+            sleep(0.01) unless defined?(Graphics)
           end
 
-          return (selected.length == count && selected.uniq.length == count) ? selected : nil
+          (selected.length == count && selected.uniq.length == count) ? selected : nil
         ensure
-          Helpers.dispose_safe(cmd_win)
-          Helpers.dispose_safe(opp_win)
-          Helpers.dispose_message_window(msg_win)
-          Helpers.dispose_safe(viewport)
+          Helpers.dispose_sprite_with_bitmap(sp)
+          Helpers.dispose_safe(vp)
         end
       end
 
-      # Fallback layout using standard Helpers.show_message + Helpers.show_commands.
       def self.select_order_simple(local_party_hashes, remote_party_summary, count, peer_name, session)
         opp_header = MultiZ::I18n.t(:team_preview_title, peer_name, count)
         opp_body = format_remote_summary(remote_party_summary)

@@ -173,6 +173,22 @@ module MultiZ
         ip_buf.unpack("C4")
       end
 
+      def self.describe_error(code)
+        es = (defined?(MultiZ::I18n) && MultiZ::I18n.lang == :es)
+        case code.to_i
+        when 10061
+          es ? "Conexión rechazada (10061): no hay sala abierta en esa IP/puerto" : "Connection refused (10061): no Host listening at that IP/port"
+        when 10060
+          es ? "Tiempo agotado (10060): revisa IP, VPN o firewall" : "Connection timed out (10060): check IP, VPN, or firewall"
+        when 10065, 10051
+          es ? "Host o red inaccesible (#{code}): comprueba la IP/VPN" : "Host or network unreachable (#{code}): check IP/VPN"
+        when 10048
+          es ? "Puerto en uso (10048): prueba otro puerto" : "Port already in use (10048): try another port"
+        else
+          es ? "Error de red (#{code})" : "Network error (#{code})"
+        end
+      end
+
       def self.pack_sockaddr_in(host, port)
         octets = resolve_ipv4(host)
         [AF_INET, port.to_i, octets[0], octets[1], octets[2], octets[3], 0, 0].pack("SnC4LL")
@@ -253,13 +269,13 @@ module MultiZ
           if errored
             err = Winsock2.getsockopt_int(@handle, Winsock2::SOL_SOCKET, Winsock2::SO_ERROR) || Winsock2.last_error
             close
-            raise NetworkError.new("Connection failed (error #{err})")
+            raise NetworkError.new(Winsock2.describe_error(err))
           end
           if writable
             err = Winsock2.getsockopt_int(@handle, Winsock2::SOL_SOCKET, Winsock2::SO_ERROR)
             if err && err != 0
               close
-              raise NetworkError.new("Connection refused/failed (error #{err})")
+              raise NetworkError.new(Winsock2.describe_error(err))
             end
             @connected = true
             return :connected
