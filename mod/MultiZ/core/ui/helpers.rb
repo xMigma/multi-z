@@ -233,6 +233,205 @@ module MultiZ
         end
       end
 
+      # Live LAN Room Browser for Guest: scans local Wi-Fi/LAN rooms in real time
+      # (zero IP typing!), plus 1-click Last IP and Manual IP options.
+      # Returns { :action => :connect, :ip => ..., :port => ... },
+      #         { :action => :manual }, or nil on cancel.
+      def show_join_browser(scanner, last_ip, last_port)
+        es = (MultiZ::I18n.lang == :es)
+        has_last = !last_ip.nil? && last_ip.to_s.strip != "" && last_port.to_i > 0
+
+        unless can_use_canvas_ui?
+          cmds = []
+          cmds << (es ? "Conectar a última IP (#{last_ip}:#{last_port})" : "Connect to last IP (#{last_ip}:#{last_port})") if has_last
+          cmds << (es ? "Escribir IP manualmente..." : "Enter IP manually...")
+          ch = show_commands(es ? "Unirse a sala" : "Join Room", cmds, 0)
+          return nil if ch < 0
+          return { :action => :connect, :ip => last_ip.to_s, :port => last_port.to_i } if has_last && ch == 0
+          return { :action => :manual }
+        end
+
+        bd = Backdrop.current
+        if bd && !bd.disposed?
+          bd.set_footer(
+            es ?
+              "[Arriba/Abajo] Mover    [Z/Enter] Conectar    [X/Esc] Volver" :
+              "[Up/Down] Move    [Z/Enter] Connect    [X/Esc] Back"
+          )
+        end
+
+        vp = nil
+        sp = nil
+        idx = 0
+        last_phase = -1
+        start_time = MultiZ.now
+
+        build_entries = proc do
+          list = []
+          rooms = scanner ? scanner.rooms : []
+          rooms.each do |r|
+            list << {
+              :kind    => :lan,
+              :badge   => "LAN",
+              :title   => "#{r[:trainer]}  -  #{r[:game_name]}",
+              :sub     => "#{r[:ip]}:#{r[:port]}",
+              :ip      => r[:ip],
+              :port    => r[:port]
+            }
+          end
+          if has_last
+            list << {
+              :kind  => :last,
+              :badge => es ? "ULT" : "LAST",
+              :title => es ? "Conectar a última IP" : "Connect to last IP",
+              :sub   => "#{last_ip}:#{last_port}",
+              :ip    => last_ip.to_s,
+              :port  => last_port.to_i
+            }
+          end
+          list << {
+            :kind  => :manual,
+            :badge => "IP",
+            :title => es ? "Escribir IP manualmente..." : "Enter IP manually...",
+            :sub   => es ? "Para Tailscale, Radmin o IP directa" : "For Tailscale, Radmin, or direct IP"
+          }
+          list
+        end
+
+        begin
+          w = Graphics.width
+          h = Graphics.height
+          vp = create_overlay_viewport(99995)
+          sp = Sprite.new(vp)
+          sp.bitmap = Bitmap.new(w, h)
+
+          entries = build_entries.call
+          top_y = Backdrop::HEADER_H + 10
+          panel_h = h - Backdrop::HEADER_H - Backdrop::FOOTER_H - 20
+          panel_w = w - 24
+          hdr_h = 30
+
+          redraw = proc do |phase|
+            idx = 0 if idx < 0
+            idx = entries.length - 1 if idx >= entries.length
+            bmp = sp.bitmap
+            bmp.clear
+            c = Theme.colors
+            Theme.draw_panel(bmp, 12, top_y, panel_w, panel_h)
+
+            # Header bar with live scanning dots
+            bmp.fill_rect(15, top_y + 3, panel_w - 6, hdr_h, c[:panel_hdr_bg])
+            bmp.fill_rect(15, top_y + 3 + hdr_h, panel_w - 6, 1, c[:panel_inner])
+            Theme.apply_font(bmp, 18, true)
+            hdr_txt = es ? "Unirse a sala (Red local LAN)" : "Join Room (Local LAN)"
+            Theme.draw_shadow_text(bmp, 24, top_y + 6, 280, 24, hdr_txt, 0, c[:text_main], c[:text_shadow])
+
+            dots = "." * ((phase % 3) + 1)
+            scan_txt = if scanner && scanner.active?
+                         es ? "Buscando#{dots}" : "Scanning#{dots}"
+                       else
+                         es ? "Solo IP manual" : "Manual IP only"
+                       end
+            Theme.apply_font(bmp, 16, false)
+            Theme.draw_shadow_text(bmp, panel_w - 138, top_y + 8, 134, 20, scan_txt, 2, c[:pill_blue], nil)
+
+            y0 = top_y + hdr_h + 10
+            lan_count = entries.select { |e| e[:kind] == :lan }.length
+
+            if lan_count == 0
+              # Subtle info banner explaining LAN auto-discovery while still showing quick actions
+              Theme.draw_pill(bmp, 22, y0, panel_w - 20, 34, c[:row_alt], c[:panel_inner])
+              Theme.apply_font(bmp, 16, false)
+              empty_txt = es ?
+                "No se detectan salas en esta Wi-Fi aún. Si tu amigo crea sala aparecerá aquí." :
+                "No LAN rooms found yet. When a friend hosts on this Wi-Fi it appears here."
+              Theme.draw_shadow_text(bmp, 30, y0 + 7, panel_w - 36, 22, empty_txt, 1, c[:text_muted], nil)
+              y0 += 42
+            end
+
+            row_h = 46
+            entries.each_with_index do |entry, i|
+              ry = y0 + i * (row_h + 6)
+              break if ry + row_h > top_y + panel_h - 8
+              rx = 22
+              rw = panel_w - 20
+              sel = (i == idx)
+
+              if sel
+                Theme.draw_pill(bmp, rx, ry, rw, row_h, c[:sel_bg], c[:sel_border])
+                bmp.fill_rect(rx + 1, ry + 1, 5, row_h - 2, c[:cursor_accent])
+              else
+                Theme.draw_pill(bmp, rx, ry, rw, row_h, c[:row_alt], c[:panel_inner])
+              end
+
+              # Badge pill
+              b_col = case entry[:kind]
+                      when :lan  then c[:pill_green]
+                      when :last then c[:pill_blue]
+                      else c[:footer_bg]
+                      end
+              Theme.draw_pill(bmp, rx + 12, ry + 10, 48, 24, b_col)
+              Theme.apply_font(bmp, 15, true)
+              Theme.draw_shadow_text(bmp, rx + 12, ry + 12, 48, 20, entry[:badge], 1, c[:text_white], c[:text_wshadow])
+
+              Theme.apply_font(bmp, 18, sel)
+              Theme.draw_shadow_text(bmp, rx + 70, ry + 4, rw - 82, 22, entry[:title].to_s, 0, c[:text_main], c[:text_shadow])
+              Theme.apply_font(bmp, 16, false)
+              Theme.draw_shadow_text(bmp, rx + 70, ry + 24, rw - 82, 20, entry[:sub].to_s, 0, c[:text_muted], nil)
+            end
+          end
+
+          redraw.call(0)
+          pump_frame
+
+          loop do
+            pump_frame
+            changed = scanner ? scanner.poll : false
+            if changed
+              had_lan = entries.any? { |e| e[:kind] == :lan }
+              entries = build_entries.call
+              now_has_lan = entries.any? { |e| e[:kind] == :lan }
+              # Auto-focus the newly discovered LAN room so 1 press connects immediately!
+              idx = 0 if !had_lan && now_has_lan
+              redraw.call(last_phase < 0 ? 0 : last_phase)
+            end
+
+            phase = ((MultiZ.now - start_time) * 2.0).to_i % 3
+            if phase != last_phase
+              last_phase = phase
+              redraw.call(phase)
+            end
+
+            if input_triggered?(:B)
+              play_cancel_se
+              return nil
+            elsif input_repeated?(:DOWN)
+              play_cursor_se
+              idx = (idx + 1) % entries.length
+              redraw.call(last_phase)
+            elsif input_repeated?(:UP)
+              play_cursor_se
+              idx = (idx - 1 + entries.length) % entries.length
+              redraw.call(last_phase)
+            elsif input_triggered?(:C)
+              play_decision_se
+              chosen = entries[idx]
+              return nil unless chosen
+              if chosen[:kind] == :manual
+                return { :action => :manual }
+              else
+                return { :action => :connect, :ip => chosen[:ip], :port => chosen[:port] }
+              end
+            end
+
+            sleep(0.01) unless defined?(Graphics)
+          end
+        ensure
+          dispose_sprite_with_bitmap(sp)
+          dispose_safe(vp)
+        end
+      end
+
       # Classic Pokemon Options-style Rules Table for Host.
       # Rows: Array of { :label => String, :value => String, :kind => :toggle|:start|:disconnect, :on => true/false/nil, :prev => proc, :next => proc }
       # Returns :start, :disconnect, or nil on disconnect.

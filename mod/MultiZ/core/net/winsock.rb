@@ -31,9 +31,12 @@ module MultiZ
 
       AF_INET       = 2
       SOCK_STREAM   = 1
+      SOCK_DGRAM    = 2
       IPPROTO_TCP   = 6
+      IPPROTO_UDP   = 17
       SOL_SOCKET    = 0xFFFF
       SO_REUSEADDR  = 0x0004
+      SO_BROADCAST  = 0x0020
       SO_ERROR      = 0x1007
       TCP_NODELAY   = 0x0001
       FIONBIO       = 0x8004667E
@@ -123,6 +126,23 @@ module MultiZ
         buf = "\0" * max_bytes
         n = fn("recv", "lpll", "i").call(fd, buf, max_bytes, 0)
         [n, buf]
+      end
+
+      def self.sendto(fd, data, sockaddr)
+        fn("sendto", "lpllpl", "i").call(
+          fd, data, MultiZ.bytesize(data), 0, sockaddr, MultiZ.bytesize(sockaddr)
+        )
+      end
+
+      def self.recvfrom(fd, max_bytes)
+        buf = "\0" * max_bytes
+        from_buf = "\0" * 16
+        from_len = [16].pack("i")
+        n = fn("recvfrom", "lpllpp", "i").call(fd, buf, max_bytes, 0, from_buf, from_len)
+        return [n, nil, nil, nil] if err?(n)
+        port = from_buf[2, 2].unpack("n")[0]
+        ip   = from_buf[4, 4].unpack("C4").join(".")
+        [n, buf, ip, port]
       end
 
       # Winsock fd_set: { u_int fd_count; SOCKET fd_array[64]; }
@@ -434,6 +454,116 @@ module MultiZ
             nil
           rescue Exception => e
             raise NetworkError.new("accept() failed: #{e.message}")
+          end
+        end
+      end
+
+      def close
+        return if @closed
+        @closed = true
+        begin
+          if @backend == :winsock
+            Winsock2.closesocket(@handle)
+          else
+            @handle.close
+          end
+        rescue Exception
+        end
+      end
+    end
+
+    #---------------------------------------------------------------------------
+    # Unified Non-Blocking UDP Socket (for LAN auto-discovery broadcasts)
+    #---------------------------------------------------------------------------
+    class UDPSocket
+      def self.open_broadcast_sender
+        if MultiZ::Net.use_winsock?
+          fd = Winsock2.socket(Winsock2::AF_INET, Winsock2::SOCK_DGRAM, Winsock2::IPPROTO_UDP)
+          raise NetworkError.new("UDP socket() failed: #{Winsock2.last_error}") if Winsock2.err?(fd)
+          Winsock2.setsockopt(fd, Winsock2::SOL_SOCKET, Winsock2::SO_BROADCAST, [1].pack("L"))
+          Winsock2.set_nonblocking(fd, true)
+          new(:winsock, fd)
+        else
+          require 'socket'
+          sock = ::UDPSocket.new(::Socket::AF_INET)
+          sock.setsockopt(::Socket::SOL_SOCKET, ::Socket::SO_BROADCAST, 1)
+          new(:native, sock)
+        end
+      end
+
+      def self.open_broadcast_listener(port, bind_host = "0.0.0.0")
+        if MultiZ::Net.use_winsock?
+          fd = Winsock2.socket(Winsock2::AF_INET, Winsock2::SOCK_DGRAM, Winsock2::IPPROTO_UDP)
+          raise NetworkError.new("UDP socket() failed: #{Winsock2.last_error}") if Winsock2.err?(fd)
+          Winsock2.setsockopt(fd, Winsock2::SOL_SOCKET, Winsock2::SO_REUSEADDR, [1].pack("L"))
+          Winsock2.setsockopt(fd, Winsock2::SOL_SOCKET, Winsock2::SO_BROADCAST, [1].pack("L"))
+          Winsock2.set_nonblocking(fd, true)
+          sockaddr = Winsock2.pack_sockaddr_in(bind_host, port)
+          if Winsock2.err?(Winsock2.bind(fd, sockaddr))
+            err = Winsock2.last_error
+            Winsock2.closesocket(fd)
+            raise NetworkError.new("UDP bind(#{bind_host}:#{port}) failed: #{Winsock2.describe_error(err)}")
+          end
+          new(:winsock, fd)
+        else
+          require 'socket'
+          sock = ::UDPSocket.new(::Socket::AF_INET)
+          sock.setsockopt(::Socket::SOL_SOCKET, ::Socket::SO_REUSEADDR, 1)
+          begin
+            sock.setsockopt(::Socket::SOL_SOCKET, ::Socket::SO_BROADCAST, 1)
+          rescue Exception
+          end
+          sock.bind(bind_host, port.to_i)
+          new(:native, sock)
+        end
+      end
+
+      def initialize(backend, handle)
+        @backend = backend
+        @handle = handle
+        @closed = false
+      end
+
+      def closed?
+        @closed
+      end
+
+      def send_to(data, host, port)
+        return 0 if @closed
+        begin
+          if @backend == :winsock
+            sockaddr = Winsock2.pack_sockaddr_in(host, port)
+            Winsock2.sendto(@handle, data, sockaddr)
+          else
+            @handle.send(data, 0, host.to_s, port.to_i)
+          end
+        rescue Exception
+          0
+        end
+      end
+
+      # Returns [binary_string, sender_ip, sender_port], :would_block, or nil.
+      def recvfrom_nonblock(max_bytes = 2048)
+        return nil if @closed
+        if @backend == :winsock
+          n, buf, ip, port = Winsock2.recvfrom(@handle, max_bytes)
+          if Winsock2.err?(n)
+            err = Winsock2.last_error
+            return :would_block if err == Winsock2::WSAEWOULDBLOCK
+            return :would_block
+          end
+          return :would_block if n <= 0
+          [MultiZ.binary_string(MultiZ.byteslice(buf, 0, n)), ip, port]
+        else
+          begin
+            data, addr = @handle.recvfrom_nonblock(max_bytes)
+            ip = addr ? addr[3].to_s : "0.0.0.0"
+            port = addr ? addr[1].to_i : 0
+            [MultiZ.binary_string(data), ip, port]
+          rescue Errno::EAGAIN, Errno::EWOULDBLOCK
+            :would_block
+          rescue Exception
+            :would_block
           end
         end
       end

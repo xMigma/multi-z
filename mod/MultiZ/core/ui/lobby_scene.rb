@@ -52,11 +52,11 @@ module MultiZ
             items = [
               {
                 :title    => MultiZ::I18n.t(:cmd_host),
-                :subtitle => es ? "Abre una sala TCP y elige las reglas" : "Open a TCP room and pick rules"
+                :subtitle => es ? "Abre sala (visible en Wi-Fi/LAN) y elige reglas" : "Open room (LAN auto-visible) and pick rules"
               },
               {
                 :title    => MultiZ::I18n.t(:cmd_join),
-                :subtitle => es ? "Conecta a la IP y puerto del Host" : "Connect to Host IP and port"
+                :subtitle => es ? "Busca salas en Wi-Fi/LAN o conecta por IP" : "Browse LAN rooms or connect by IP"
               },
               {
                 :title    => MultiZ::I18n.t(:cmd_language, lang_label),
@@ -105,6 +105,7 @@ module MultiZ
         return if port.nil?
 
         server = nil
+        advertiser = nil
         client = nil
         session = nil
         begin
@@ -116,8 +117,21 @@ module MultiZ
             return
           end
 
-          MultiZ.log("Host listening on TCP port #{port}")
+          # Broadcast room on local Wi-Fi/LAN so nearby peers connect without typing IPs
+          meta = build_local_meta
+          if defined?(MultiZ::Net::LanAdvertiser)
+            advertiser = MultiZ::Net::LanAdvertiser.new({
+              :tcp_port     => port,
+              :trainer_name => meta[:trainer_name],
+              :game_id      => meta[:game_id],
+              :game_name    => meta[:game_name]
+            })
+            advertiser.tick(true)
+          end
+
+          MultiZ.log("Host listening on TCP port #{port} (LAN broadcast=#{advertiser && advertiser.active?})")
           res = Helpers.wait_loop(MultiZ::I18n.t(:host_listening, port)) do |_elapsed|
+            advertiser.tick if advertiser
             begin
               accepted = server.accept_nonblock
               accepted ? accepted : nil
@@ -126,7 +140,9 @@ module MultiZ
             end
           end
 
-          # Close listening socket immediately once accepted or cancelled
+          # Stop LAN broadcast and close listening socket immediately once accepted or cancelled
+          advertiser.close if advertiser
+          advertiser = nil
           server.close
           server = nil
 
@@ -140,9 +156,13 @@ module MultiZ
 
           client = res
           transport = MultiZ::Net::Transport.new(client)
-          session = MultiZ::Protocol::Session.new(:host, transport, build_local_meta)
+          session = MultiZ::Protocol::Session.new(:host, transport, meta)
           run_connected_session(session)
         ensure
+          begin
+            advertiser.close if advertiser
+          rescue Exception
+          end
           begin
             server.close if server && !server.closed?
           rescue Exception
@@ -159,13 +179,33 @@ module MultiZ
       end
 
       #-------------------------------------------------------------------------
-      # Guest connection flow
+      # Guest connection flow (Live LAN room browser + 1-click Last IP + Manual IP)
       #-------------------------------------------------------------------------
       def run_join_flow
-        ip = prompt_ip
-        return if ip.nil?
-        port = prompt_port
-        return if port.nil?
+        scanner = nil
+        selection = nil
+        begin
+          scanner = MultiZ::Net::LanScanner.new if defined?(MultiZ::Net::LanScanner)
+          selection = Helpers.show_join_browser(scanner, @config.last_ip, @config.last_port)
+        ensure
+          scanner.close if scanner
+        end
+        return if selection.nil?
+
+        ip = nil
+        port = nil
+        if selection[:action] == :manual
+          ip = prompt_ip
+          return if ip.nil?
+          port = prompt_port
+          return if port.nil?
+        else
+          ip = selection[:ip].to_s
+          port = selection[:port].to_i
+          @config.last_ip = ip
+          @config.last_port = port
+          @config.save
+        end
 
         client = nil
         session = nil

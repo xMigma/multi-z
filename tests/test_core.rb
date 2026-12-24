@@ -24,6 +24,7 @@ MOD_ROOT  = File.join(REPO_ROOT, "mod", "MultiZ")
   "core/i18n.rb",
   "core/config.rb",
   "core/net/winsock.rb",
+  "core/net/lan_discovery.rb",
   "core/net/transport.rb",
   "core/protocol/messages.rb",
   "core/protocol/session.rb"
@@ -565,6 +566,43 @@ MiniRunner.test("Session: protocol version mismatch sets handshake_error") do
   ensure
     srv_sock.close
     cli_sock.close
+  end
+end
+
+MiniRunner.test("LanDiscovery: UDP broadcast advertiser & scanner discover room and expire TTL") do
+  disc_port = 19876
+  scanner = MultiZ::Net::LanScanner.new(disc_port, 0.25)
+  adv = MultiZ::Net::LanAdvertiser.new({
+    :tcp_port       => 18765,
+    :discovery_port => disc_port,
+    :trainer_name   => "Miguel",
+    :game_id        => "pokemon_z",
+    :game_name      => "Pokémon Z"
+  })
+  begin
+    MiniRunner.assert_equal(true, scanner.active?)
+    MiniRunner.assert_equal(true, adv.active?)
+    adv.tick(true)
+
+    found = []
+    30.times do
+      scanner.poll
+      found = scanner.rooms
+      break unless found.empty?
+      sleep(0.01)
+    end
+    MiniRunner.assert(!found.empty?, "Expected at least one discovered LAN room")
+    room = found[0]
+    MiniRunner.assert_equal("Miguel", room[:trainer])
+    MiniRunner.assert_equal("Pokémon Z", room[:game_name])
+    MiniRunner.assert_equal(18765, room[:port])
+
+    sleep(0.30)
+    scanner.poll
+    MiniRunner.assert_equal(0, scanner.rooms.length, "Expired room should be pruned")
+  ensure
+    adv.close
+    scanner.close
   end
 end
 

@@ -11,6 +11,7 @@ module MultiZ
     "core/i18n.rb",
     "core/config.rb",
     "core/net/winsock.rb",
+    "core/net/lan_discovery.rb",
     "core/net/transport.rb",
     "core/protocol/messages.rb",
     "core/protocol/session.rb",

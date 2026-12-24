@@ -33,15 +33,16 @@ cd multi-z
 
 ## Cómo jugar con un amigo
 
-> **Necesitáis estar en la misma red:**
-> - **Misma casa / Wi-Fi:** usad la IP local del Host (en Windows escribe `ipconfig` en la terminal y mira *Dirección IPv4*; en Linux `hostname -I`).
-> - **Casas distintas:** instalad **Tailscale** (o **Radmin VPN** / **ZeroTier**) y usad la IP que le asigna al Host.
+> **Misma casa / Wi-Fi (LAN):** ¡No hace falta escribir ninguna IP! Las salas aparecen solas.
+> **Casas distintas:** instalad **Tailscale** (o **Radmin VPN** / **ZeroTier**) y usad la IP que le asigna al Host (solo la primera vez; después queda guardada).
 
 1. Los dos abrís **Pokémon Z** y cargáis vuestra partida.
 2. Abrís el **Menú de Pausa** y entráis en **PvP** *(o pulsáis **F7** con el menú abierto)*.
 3. **Jugador 1 (Host):** pulsa **Crear sala (Host)** y acepta el puerto `18765`.
    - *Si estás en Windows y salta el Firewall, pulsa **Permitir acceso**.*
-4. **Jugador 2 (Invitado):** pulsa **Unirse a sala (Invitado)**, escribe la **IP del Host** y el puerto `18765`.
+4. **Jugador 2 (Invitado):** pulsa **Unirse a sala (Invitado)**:
+   - Si estáis en la **misma Wi-Fi**, la sala del Host aparece automáticamente arriba con etiqueta **`LAN`** — solo pulsa **Z / Enter**.
+   - Si jugáis a distancia (Tailscale/Radmin), elige **Conectar a última IP** o **Escribir IP manualmente...**.
 5. El Host elige las reglas y pulsa **Empezar Combate**.
 
 ---
