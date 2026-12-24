@@ -7,9 +7,9 @@
 module MultiZ
   module Net
     class Transport
-      MAX_FRAME_SIZE    = 2 * 1024 * 1024 # 2 MB safety cap
+      MAX_FRAME_SIZE     = 2 * 1024 * 1024 # 2 MB safety cap
       HEARTBEAT_INTERVAL = 3.0
-      DEFAULT_TIMEOUT    = 15.0
+      DEFAULT_TIMEOUT    = 30.0
 
       attr_reader :disconnect_reason
 
@@ -187,6 +187,65 @@ module MultiZ
             @inbox << { "type" => type, "data" => data }
           end
         end
+      end
+    end
+
+    #---------------------------------------------------------------------------
+    # Global Graphics.update Heartbeat Pump
+    # Keeps TCP heartbeats alive even while the player is inside RGSS sub-scenes
+    # that do not call PokeBattle_Scene#pbGraphicsUpdate (e.g. Party switch,
+    # Bag screen, pbFadeOutIn transitions, battle animations, dialogs).
+    #---------------------------------------------------------------------------
+    module HeartbeatPump
+      POLL_INTERVAL = 0.10
+      @active_session = nil
+      @last_poll_at   = 0.0
+      @hooked         = false
+      @polling        = false
+
+      def self.attach(session)
+        @active_session = session
+        @last_poll_at   = MultiZ.now
+        install_graphics_hook!
+      end
+
+      def self.detach(session = nil)
+        if session.nil? || @active_session == session
+          @active_session = nil
+        end
+      end
+
+      def self.tick
+        return if @polling || @active_session.nil?
+        now = MultiZ.now
+        return if (now - @last_poll_at) < POLL_INTERVAL
+        @last_poll_at = now
+        @polling = true
+        begin
+          @active_session.poll if @active_session && @active_session.connected?
+        rescue Exception
+          # Never crash Graphics.update
+        ensure
+          @polling = false
+        end
+      end
+
+      def self.install_graphics_hook!
+        return if @hooked || !defined?(Graphics)
+        @hooked = true
+        Graphics.instance_eval do
+          unless respond_to?(:multiz_hb_orig_update)
+            class << self
+              alias multiz_hb_orig_update update
+              def update(*args)
+                multiz_hb_orig_update(*args)
+                MultiZ::Net::HeartbeatPump.tick
+              end
+            end
+          end
+        end
+      rescue Exception
+        # Ignore if Graphics cannot be hooked in headless environment
       end
     end
   end

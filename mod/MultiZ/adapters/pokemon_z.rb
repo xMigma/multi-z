@@ -412,10 +412,15 @@ module MultiZ
           snap[:crit_switch_val]      = $game_switches[crit_sw]
           snap[:fixed_dmg_switch_id]  = fixed_sw
           snap[:fixed_dmg_switch_val] = $game_switches[fixed_sw]
+          # Pokemon Z story switches 279 and 453 force-abort battles on turn 2/3
+          snap[:story_abort_279]      = $game_switches[279]
+          snap[:story_abort_453]      = $game_switches[453]
 
           # Force story battle override switches OFF during PvP to prevent asymmetric desyncs
           $game_switches[crit_sw]  = false
           $game_switches[fixed_sw] = false
+          $game_switches[279]      = false
+          $game_switches[453]      = false
         end
 
         snap
@@ -442,6 +447,12 @@ module MultiZ
             end
             if snap.key?(:fixed_dmg_switch_id)
               $game_switches[snap[:fixed_dmg_switch_id]] = snap[:fixed_dmg_switch_val]
+            end
+            if snap.key?(:story_abort_279)
+              $game_switches[279] = snap[:story_abort_279]
+            end
+            if snap.key?(:story_abort_453)
+              $game_switches[453] = snap[:story_abort_453]
             end
           end
         end

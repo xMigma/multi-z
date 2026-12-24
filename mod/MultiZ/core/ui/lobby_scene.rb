@@ -264,6 +264,7 @@ module MultiZ
       # Connected session lifecycle: Handshake -> Match Loop (with Quick Rematch)
       #-------------------------------------------------------------------------
       def run_connected_session(session)
+        MultiZ::Net::HeartbeatPump.attach(session) if defined?(MultiZ::Net::HeartbeatPump)
         return unless run_handshake(session)
 
         bd = Backdrop.current
@@ -294,6 +295,7 @@ module MultiZ
           break unless negotiate_rematch(session)
         end
       ensure
+        MultiZ::Net::HeartbeatPump.detach(session) if defined?(MultiZ::Net::HeartbeatPump)
         bd = Backdrop.current
         bd.set_status(nil, false) if bd && !bd.disposed?
       end

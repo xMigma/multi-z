@@ -12,9 +12,11 @@ end
 
 module MultiZ
   module Battle
-    class PvPDisconnectError < StandardError; end
-    class PvPDesyncError < StandardError; end
-    class TurnTimerExpired < StandardError; end
+    # Inherit from Exception (NOT StandardError) so Essentials' PBDebug.logonerr
+    # bare `rescue` blocks cannot swallow disconnects/desyncs and trap the battle loop!
+    class PvPDisconnectError < Exception; end
+    class PvPDesyncError < Exception; end
+    class TurnTimerExpired < Exception; end
 
     #===========================================================================
     # Canonical perspective-symmetric state hasher & desync diagnostic logger.
@@ -218,8 +220,11 @@ module MultiZ
         @pvp_desync_log    = nil
         @pvp_rules_active  = false
         @pvp_timer_active  = false
+        @pvp_timer_expired = false
+        @pvp_in_subscene   = false
         @pvp_turn_deadline = nil
         @pvp_timer_hud     = nil
+        @pvp_wait_overlay  = nil
         @pvp_last_poll_at  = 0.0
         @pvp_last_hud_sec  = nil
         @pvp_scene_hooked  = false
@@ -502,7 +507,10 @@ module MultiZ
               next
             end
 
+            raise TurnTimerExpired.new("Turn timer expired") if @pvp_timer_expired
+
             cmd = pbCommandMenu(slot)
+            raise TurnTimerExpired.new("Turn timer expired") if @pvp_timer_expired
             if cmd == 0 # Fight
               if pvp_choose_fight_command(slot)
                 pos += 1
@@ -522,7 +530,8 @@ module MultiZ
               if respond_to?(:pbCanSwitch?) && !pbCanSwitch?(slot, -1, true)
                 next
               end
-              chosen = pbSwitchPlayer(slot, false, true)
+              chosen = with_subscene_guard { pbSwitchPlayer(slot, false, true) }
+              raise TurnTimerExpired.new("Turn timer expired") if @pvp_timer_expired
               if chosen >= 0 && pbRegisterSwitch(slot, chosen)
                 pos += 1
               end
@@ -549,6 +558,7 @@ module MultiZ
             end
           end
         rescue TurnTimerExpired
+          @pvp_timer_expired = false
           hide_scene_command_windows!
           show_battle_message(MultiZ::I18n.t(:timer_expired))
           local_slots.each do |slot|
@@ -615,7 +625,8 @@ module MultiZ
 
       # Essentials v16 Bag Item selection (pbItemMenu returns [item_id, target_idx]).
       def pvp_choose_item_command(slot)
-        item = pbItemMenu(slot)
+        item = with_subscene_guard { pbItemMenu(slot) }
+        raise TurnTimerExpired.new("Turn timer expired") if @pvp_timer_expired
         if item.is_a?(Array) && item[0].to_i > 0
           return !!pbRegisterItem(slot, item[0], item[1]) if respond_to?(:pbRegisterItem)
           @choices[slot] = [3, item[0].to_i, item[1].nil? ? -1 : item[1].to_i, -1]
@@ -732,8 +743,12 @@ module MultiZ
           chosen = -1
           begin_turn_timer!
           begin
-            chosen = pbSwitchPlayer(index, lax, cancancel)
+            chosen = with_subscene_guard { pbSwitchPlayer(index, lax, cancancel) }
+            if @pvp_timer_expired && chosen < 0
+              chosen = pvp_first_usable_switch(index, [])
+            end
           rescue TurnTimerExpired
+            @pvp_timer_expired = false
             hide_scene_command_windows!
             show_battle_message(MultiZ::I18n.t(:timer_expired))
             chosen = pvp_first_usable_switch(index, [])
@@ -866,6 +881,7 @@ module MultiZ
           super if defined?(super)
         end
 
+        pbJudge if respond_to?(:pbJudge) && @decision == 0
         verify_turn_checksum! if @decision == 0
       end
 
@@ -891,6 +907,7 @@ module MultiZ
           MultiZ.log(
             "DESYNC turn=#{@pvp_desync_turn} local=#{local_hash} remote=#{peer_hash} log=#{@pvp_desync_log}"
           )
+          @decision = 3
           raise PvPDesyncError.new(
             "Turn #{@pvp_desync_turn} checksum mismatch (local=#{local_hash}, remote=#{peer_hash})"
           )
@@ -915,12 +932,25 @@ module MultiZ
             update_timer_hud(@pvp_timer_hud, remaining)
           end
           if now >= @pvp_turn_deadline
-            raise TurnTimerExpired.new("Turn timer expired")
+            @pvp_timer_expired = true
+            unless @pvp_in_subscene
+              raise TurnTimerExpired.new("Turn timer expired")
+            end
           end
         end
       end
 
       private
+
+      def with_subscene_guard
+        prev = @pvp_in_subscene
+        @pvp_in_subscene = true
+        begin
+          yield
+        ensure
+          @pvp_in_subscene = prev
+        end
+      end
 
       def with_pvp_execution_context
         MultiZ::Battle::RNG.with_deterministic_kernel_rand(@pvp_rng) do
@@ -1036,16 +1066,85 @@ module MultiZ
       end
 
       def show_waiting_text(text)
+        if defined?(Graphics) && defined?(Viewport) && defined?(Sprite) && defined?(Bitmap) && defined?(MultiZ::UI::Theme)
+          begin
+            unless @pvp_wait_overlay
+              vp = Viewport.new(0, 0, Graphics.width, Graphics.height)
+              vp.z = 999998
+              sp = Sprite.new(vp)
+              sp.z = 999998
+              sp.bitmap = Bitmap.new(Graphics.width, 46)
+              sp.x = 0
+              sp.y = Graphics.height - 54
+              @pvp_wait_overlay = [vp, sp]
+            end
+            sp = @pvp_wait_overlay[1]
+            bmp = sp.bitmap
+            bmp.clear
+            c = MultiZ::UI::Theme.colors
+            bw = [Graphics.width - 28, 460].min
+            bx = ((Graphics.width - bw) / 2).to_i
+            MultiZ::UI::Theme.draw_pill(bmp, bx, 2, bw, 42, c[:panel_bg], c[:pill_blue])
+            bmp.fill_rect(bx + 1, 3, 5, 40, c[:pill_blue])
+            MultiZ::UI::Theme.apply_font(bmp, 17, true)
+            MultiZ::UI::Theme.draw_shadow_text(bmp, bx + 14, 4, bw - 24, 20, text.to_s, 0, c[:text_main], c[:text_shadow])
+            hint = (MultiZ::I18n.lang == :en) ? "[X / Esc] Forfeit & exit" : "[X / Esc] Rendirse y salir"
+            MultiZ::UI::Theme.apply_font(bmp, 15, false)
+            MultiZ::UI::Theme.draw_shadow_text(bmp, bx + 14, 23, bw - 24, 18, hint, 0, c[:text_muted], nil)
+            sp.visible = true
+            return
+          rescue Exception
+          end
+        end
         return unless @scene
         if @scene.respond_to?(:sprites) && @scene.sprites && @scene.sprites["messagewindow"]
           begin
             hide_scene_command_windows!
             mw = @scene.sprites["messagewindow"]
             mw.letterbyletter = false if mw.respond_to?(:letterbyletter=)
+            mw.visible = true if mw.respond_to?(:visible=)
             mw.text = text if mw.respond_to?(:text=)
+            mw.update if mw.respond_to?(:update)
           rescue Exception
           end
         end
+      end
+
+      def hide_waiting_text!
+        return unless @pvp_wait_overlay
+        begin
+          vp, sp = @pvp_wait_overlay
+          sp.bitmap.dispose if sp && sp.bitmap && !sp.bitmap.disposed?
+          sp.dispose if sp && !sp.disposed?
+          vp.dispose if vp && !vp.disposed?
+        rescue Exception
+        end
+        @pvp_wait_overlay = nil
+      end
+
+      def pump_wait_frame
+        if @scene && @scene.respond_to?(:pbFrameUpdate)
+          begin
+            @scene.pbFrameUpdate
+          rescue Exception
+          end
+        end
+        Graphics.update if defined?(Graphics)
+        Input.update if defined?(Input)
+      end
+
+      def check_wait_escape_forfeit!
+        return false unless defined?(Input) && Input.const_defined?(:B)
+        return false unless Input.trigger?(Input::B)
+        hide_waiting_text!
+        if confirm_forfeit?
+          @session.send_msg(MultiZ::Protocol::Msg::FORFEIT, { "turn" => @turncount.to_i }) if @session
+          @decision = 2
+          @pvp_forfeited_by = :local
+          show_battle_message(MultiZ::I18n.t(:you_forfeited))
+          return true
+        end
+        false
       end
 
       def confirm_forfeit?
@@ -1140,6 +1239,7 @@ module MultiZ
         return false unless @session
         @session.poll
         unless @session.connected?
+          @decision = 3
           raise PvPDisconnectError.new(@session.disconnect_reason)
         end
         if @session.pop(MultiZ::Protocol::Msg::FORFEIT)
@@ -1152,65 +1252,96 @@ module MultiZ
       end
 
       def wait_for_peer_message(msg_type, wait_text, expected_turn = nil)
-        show_waiting_text(wait_text)
-        loop do
-          Graphics.update if defined?(Graphics)
-          Input.update if defined?(Input)
-          @session.poll
+        start_t = MultiZ.now
+        last_phase = -1
+        begin
+          show_waiting_text(wait_text)
+          loop do
+            pump_wait_frame
+            @session.poll
 
-          unless @session.connected?
-            raise PvPDisconnectError.new(@session.disconnect_reason)
-          end
-
-          if @session.pop(MultiZ::Protocol::Msg::FORFEIT)
-            @decision = 1
-            @pvp_forfeited_by = :peer
-            show_battle_message(MultiZ::I18n.t(:peer_forfeited, @session.peer_name))
-            return :forfeit
-          end
-
-          msg = @session.peek(msg_type)
-          if msg
-            if expected_turn.nil? || msg["turn"].to_i == expected_turn
-              return @session.pop(msg_type)
-            elsif msg["turn"].to_i < expected_turn
-              @session.pop(msg_type) # Discard stale turn message
+            unless @session.connected?
+              @decision = 3
+              raise PvPDisconnectError.new(@session.disconnect_reason)
             end
-          end
 
-          sleep(0.005) unless defined?(Graphics)
+            if @session.pop(MultiZ::Protocol::Msg::FORFEIT)
+              @decision = 1
+              @pvp_forfeited_by = :peer
+              hide_waiting_text!
+              show_battle_message(MultiZ::I18n.t(:peer_forfeited, @session.peer_name))
+              return :forfeit
+            end
+
+            msg = @session.peek(msg_type)
+            if msg
+              if expected_turn.nil? || msg["turn"].to_i == expected_turn
+                return @session.pop(msg_type)
+              elsif msg["turn"].to_i < expected_turn
+                @session.pop(msg_type) # Discard stale turn message
+              end
+            end
+
+            if check_wait_escape_forfeit!
+              return :forfeit
+            end
+
+            phase = ((MultiZ.now - start_t) * 2.0).to_i % 3
+            if phase != last_phase
+              last_phase = phase
+              dots = "." * (phase + 1)
+              show_waiting_text("#{wait_text.sub(/\.+\z/, '')}#{dots}")
+            end
+
+            sleep(0.005) unless defined?(Graphics)
+          end
+        ensure
+          hide_waiting_text!
         end
       end
 
       def wait_for_peer_switch(expected_sender_slot, wait_text)
-        show_waiting_text(wait_text)
-        loop do
-          Graphics.update if defined?(Graphics)
-          Input.update if defined?(Input)
-          @session.poll
+        start_t = MultiZ.now
+        last_phase = -1
+        begin
+          show_waiting_text(wait_text)
+          loop do
+            pump_wait_frame
+            @session.poll
 
-          unless @session.connected?
-            raise PvPDisconnectError.new(@session.disconnect_reason)
-          end
+            unless @session.connected?
+              @decision = 3
+              raise PvPDisconnectError.new(@session.disconnect_reason)
+            end
 
-          if @session.pop(MultiZ::Protocol::Msg::FORFEIT)
-            @decision = 1
-            @pvp_forfeited_by = :peer
-            show_battle_message(MultiZ::I18n.t(:peer_forfeited, @session.peer_name))
-            return :forfeit
-          end
+            if @session.pop(MultiZ::Protocol::Msg::FORFEIT)
+              @decision = 1
+              @pvp_forfeited_by = :peer
+              hide_waiting_text!
+              show_battle_message(MultiZ::I18n.t(:peer_forfeited, @session.peer_name))
+              return :forfeit
+            end
 
-          msg = @session.peek(MultiZ::Protocol::Msg::SWITCH_CMD)
-          if msg
-            if expected_sender_slot.nil? || msg["slot"].to_i == expected_sender_slot
-              return @session.pop(MultiZ::Protocol::Msg::SWITCH_CMD)
-            else
-              # Accept in-order switch even if peer resolved partner slot first
+            msg = @session.peek(MultiZ::Protocol::Msg::SWITCH_CMD)
+            if msg
               return @session.pop(MultiZ::Protocol::Msg::SWITCH_CMD)
             end
-          end
 
-          sleep(0.005) unless defined?(Graphics)
+            if check_wait_escape_forfeit!
+              return :forfeit
+            end
+
+            phase = ((MultiZ.now - start_t) * 2.0).to_i % 3
+            if phase != last_phase
+              last_phase = phase
+              dots = "." * (phase + 1)
+              show_waiting_text("#{wait_text.sub(/\.+\z/, '')}#{dots}")
+            end
+
+            sleep(0.005) unless defined?(Graphics)
+          end
+        ensure
+          hide_waiting_text!
         end
       end
 
@@ -1278,7 +1409,10 @@ module MultiZ
 
       def choose_local_faint_replacement(slot, already_chosen)
         loop do
-          chosen = pbSwitchPlayer(slot, true, false)
+          chosen = with_subscene_guard { pbSwitchPlayer(slot, true, false) }
+          if @pvp_timer_expired && chosen < 0
+            return pvp_first_usable_switch(slot, already_chosen)
+          end
           if chosen >= 0 && !already_chosen.include?(chosen)
             return chosen
           end
