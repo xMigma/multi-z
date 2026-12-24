@@ -11,7 +11,7 @@ set "SCRIPT_DIR=%~dp0"
 for %%I in ("%SCRIPT_DIR%..") do set "REPO_ROOT=%%~fI"
 set "MOD_SRC=%REPO_ROOT%\mod\MultiZ"
 
-if not exist "%MOD_SRC%\boot.rb" (
+if not exist "%MOD_SRC%\preload.rb" (
     echo ERROR: No se encontro la carpeta del mod en:
     echo   %MOD_SRC%
     goto :fail
@@ -174,14 +174,25 @@ try {
     $lines.RemoveAt($lines.Count - 1)
   }
 
+  # Remove any legacy MultiZ customScript line from earlier installs
+  for ($i = $lines.Count - 1; $i -ge 0; $i--) {
+    if ($lines[$i] -match '^\s*"customScript"\s*:\s*"MultiZ/boot\.rb"\s*,?\s*$') {
+      $lines.RemoveAt($i)
+    }
+  }
+
   $patched = $false
-  $activeRe = '^(\s*"customScript"\s*:\s*)(?:"(?:[^"\\]|\\.)*"|null|[^,\s}]+)(.*)$'
+  $activeRe = '^(\s*"preloadScript"\s*:\s*\[)([^\]]*)(\].*)$'
 
   for ($i = 0; $i -lt $lines.Count; $i++) {
     if ($lines[$i] -match '^\s*//') { continue }
     $parts = Split-InlineComment $lines[$i]
     if ($parts[0] -match $activeRe) {
-      $lines[$i] = $Matches[1] + '"MultiZ/boot.rb"' + $Matches[2] + $parts[1]
+      $inner = $Matches[2].Trim()
+      if ($inner -notlike '*"MultiZ/preload.rb"*') {
+        $newInner = if ($inner -ne '') { $inner + ', "MultiZ/preload.rb"' } else { '"MultiZ/preload.rb"' }
+        $lines[$i] = $Matches[1] + $newInner + $Matches[3] + $parts[1]
+      }
       $patched = $true
       break
     }
@@ -213,12 +224,12 @@ try {
       }
     }
 
-    $lines.Insert($closeIdx, '    "customScript": "MultiZ/boot.rb"')
+    $lines.Insert($closeIdx, '    "preloadScript": ["MultiZ/preload.rb"]')
   }
 
   $out = [string]::Join($eol, $lines) + $(if ($endsWithNl) { $eol } else { '' })
   [System.IO.File]::WriteAllText($mkxpPath, $out, $utf8NoBom)
-  Write-Host '[3/3] mkxp.json parcheado con "customScript": "MultiZ/boot.rb" (comentarios conservados).'
+  Write-Host '[3/3] mkxp.json parcheado con "preloadScript": ["MultiZ/preload.rb"] (comentarios conservados).'
   exit 0
 } catch {
   [Console]::Error.WriteLine("ERROR: $($_.Exception.Message)")

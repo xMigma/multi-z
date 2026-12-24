@@ -76,13 +76,13 @@ try {
     }
     $kept = New-Object 'System.Collections.Generic.List[string]'
     foreach ($l in $lines) {
-      if ($l -notmatch '^\s*"customScript"\s*:\s*"MultiZ/boot\.rb"\s*,?\s*$') {
+      if ($l -notmatch '^\s*"customScript"\s*:\s*"MultiZ/boot\.rb"\s*,?\s*$' -and $l -notmatch '^\s*"preloadScript"\s*:\s*\[\s*"MultiZ/preload\.rb"\s*\]\s*,?\s*$') {
         $kept.Add($l)
       }
     }
     $out = [string]::Join($eol, $kept) + $(if ($endsWithNl) { $eol } else { '' })
     [System.IO.File]::WriteAllText($mkxpPath, $out, $utf8NoBom)
-    Write-Host '[1/2] Entrada "customScript": "MultiZ/boot.rb" eliminada de mkxp.json.'
+    Write-Host '[1/2] Entrada de Multi-Z eliminada de mkxp.json.'
   } else {
     Write-Host '[1/2] No se encontro mkxp.json ni backup.'
   }

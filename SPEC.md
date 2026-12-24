@@ -19,7 +19,7 @@ Pokémon Z runs on **32-bit `mkxp-z` with embedded Ruby 1.8.7 (`i386-mingw32`)**
    - Use `MultiZ::JSON.dump` / `MultiZ::JSON.parse` from `core/compat.rb`.
    - Use `MultiZ::Net::TCPServerSocket`, `TCPClientSocket`, `Transport` from `core/net/`.
 3. **Never touch `Data/Scripts.rxdata`**:
-   - Mod loads exclusively via `mkxp.json` -> `"customScript": "MultiZ/boot.rb"`.
+   - Mod loads via `mkxp.json` -> `"preloadScript": ["MultiZ/preload.rb"]` (keeps `mkxp-z`'s native `Scripts.rxdata` boot, `$MKXP=true`, and exact `512x384` resolution untouched; `boot.rb` kept only as fallback).
 4. **Never freeze `Graphics.update`**:
    - Every network wait loop MUST call `Graphics.update` and `Input.update` (when defined) + `session.poll`, allowing cancel (`Input::B`) or timeout recovery.
 
@@ -308,11 +308,11 @@ Files owned exclusively by Workstream D:
    - Verifies target contains `Game.exe` and `mkxp.json`.
    - Copies `mod/MultiZ/` -> `<GameDir>/MultiZ/`.
    - Backs up `<GameDir>/mkxp.json` to `<GameDir>/mkxp.json.multiz.bak` (only if backup doesn't already exist, so re-installing preserves the pristine original!).
-   - Safely injects `"customScript": "MultiZ/boot.rb"` into `<GameDir>/mkxp.json` preserving all JSONC `//` comments (and replacing any existing `"customScript"` line idempotently).
+   - Safely injects `"preloadScript": ["MultiZ/preload.rb"]` into `<GameDir>/mkxp.json` preserving all JSONC `//` comments (and migrating any legacy `"customScript": "MultiZ/boot.rb"` line idempotently).
    - `uninstall.sh`: restores `mkxp.json.multiz.bak` -> `mkxp.json` and removes `<GameDir>/MultiZ/` (optionally keeping logs or cleaning completely).
 2. **`installers/install.bat` & `installers/uninstall.bat`** (Windows):
    - Accepts target game directory as `%~1` or prompts interactively (drag-and-drop folder onto `.bat` works!).
-   - Uses built-in PowerShell (no Python/Ruby required on Windows!) to backup `mkxp.json` -> `mkxp.json.multiz.bak`, copy `mod\MultiZ` -> `<GameDir>\MultiZ`, and cleanly patch `"customScript": "MultiZ/boot.rb"` preserving JSONC comments.
+   - Uses built-in PowerShell (no Python/Ruby required on Windows!) to backup `mkxp.json` -> `mkxp.json.multiz.bak`, copy `mod\MultiZ` -> `<GameDir>\MultiZ`, and cleanly patch `"preloadScript": ["MultiZ/preload.rb"]` preserving JSONC comments.
    - `uninstall.bat`: restores `mkxp.json.multiz.bak` and deletes `<GameDir>\MultiZ`.
 3. **`tests/test_core.rb`**:
    - Standalone Ruby test suite (no external gems, works on Ruby 3.3 AND Ruby 1.8.7!).

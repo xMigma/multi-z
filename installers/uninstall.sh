@@ -75,12 +75,16 @@ with open(path, "rb") as f:
 text = raw.decode("utf-8")
 eol = "\r\n" if "\r\n" in text else "\n"
 ends_with_nl = text.endswith(("\n", "\r"))
-lines = [l for l in text.splitlines() if not re.match(r'^\s*"customScript"\s*:\s*"MultiZ/boot\.rb"\s*,?\s*$', l)]
+lines = [
+    l for l in text.splitlines()
+    if not re.match(r'^\s*"customScript"\s*:\s*"MultiZ/boot\.rb"\s*,?\s*$', l)
+    and not re.match(r'^\s*"preloadScript"\s*:\s*\[\s*"MultiZ/preload\.rb"\s*\]\s*,?\s*$', l)
+]
 out = eol.join(lines) + (eol if ends_with_nl else "")
 with open(path, "wb") as f:
     f.write(out.encode("utf-8"))
 PYEOF
-    echo "[1/2] Entrada \"customScript\": \"MultiZ/boot.rb\" eliminada de mkxp.json."
+    echo "[1/2] Entrada de Multi-Z eliminada de mkxp.json."
   elif command -v ruby >/dev/null 2>&1; then
     ruby - "$MKXP_JSON" <<'RBEOF'
 path = ARGV[0]
@@ -89,11 +93,11 @@ eol = raw.include?("\r\n") ? "\r\n" : "\n"
 ends_with_nl = raw.end_with?("\n") || raw.end_with?("\r")
 lines = raw.split(/\r?\n/, -1)
 lines.pop if ends_with_nl && lines.last == ""
-lines.reject! { |l| l =~ /\A\s*"customScript"\s*:\s*"MultiZ\/boot\.rb"\s*,?\s*\z/ }
+lines.reject! { |l| l =~ /\A\s*"customScript"\s*:\s*"MultiZ\/boot\.rb"\s*,?\s*\z/ || l =~ /\A\s*"preloadScript"\s*:\s*\[\s*"MultiZ\/preload\.rb"\s*\]\s*,?\s*\z/ }
 out = lines.join(eol) + (ends_with_nl ? eol : "")
 File.open(path, "wb") { |f| f.write(out) }
 RBEOF
-    echo "[1/2] Entrada \"customScript\": \"MultiZ/boot.rb\" eliminada de mkxp.json."
+    echo "[1/2] Entrada de Multi-Z eliminada de mkxp.json."
   else
     echo "AVISO: Revisa manualmente mkxp.json y elimina la línea \"customScript\": \"MultiZ/boot.rb\"." >&2
   fi

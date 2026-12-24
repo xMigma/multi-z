@@ -27,14 +27,15 @@ Configurable by Host before battle start:
 
 ### Non-invasive Loading (`mkxp.json`)
 - Mod files live in `<GameDir>/MultiZ/`.
-- Loaded via `mkxp.json` (`customScript` wrapper loading `Data/Scripts.rxdata` and injecting `MultiZ/loader.rb` right before `Main`, or `preloadScript` fallback).
+- Loaded via `mkxp.json` (`"preloadScript": ["MultiZ/preload.rb"]` so `mkxp-z` runs its 100% native `Scripts.rxdata` boot, `$MKXP`, and screen resolution untouched, injecting `MultiZ/loader.rb` right before the title screen).
 - Zero modifications to `Data/Scripts.rxdata` — safe across game updates and existing save files.
 - Cross-platform installer & uninstaller (`install.sh`, `install.bat`, `uninstall.sh`, `uninstall.bat`) with automatic `mkxp.json` backup.
 
 ### Directory Layout
 ```
 mod/MultiZ/
-  boot.rb                  # customScript entrypoint: loads Data/Scripts.rxdata, injects MultiZ before Main
+  preload.rb               # preloadScript entrypoint: hooks Graphics.freeze/transition to load MultiZ natively
+  boot.rb                  # optional customScript fallback
   loader.rb                # loads core modules + detects and activates game adapter
   core/
     version.rb             # protocol & mod version constants, game fingerprint hash

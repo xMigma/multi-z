@@ -32,7 +32,7 @@ if [ "${1:-}" = "-h" ] || [ "${1:-}" = "--help" ]; then
   exit 0
 fi
 
-if [ ! -d "$MOD_SRC" ] || [ ! -f "$MOD_SRC/boot.rb" ]; then
+if [ ! -d "$MOD_SRC" ] || [ ! -f "$MOD_SRC/preload.rb" ]; then
   echo "ERROR: No se encontró la carpeta del mod en: $MOD_SRC" >&2
   exit 1
 fi
@@ -160,8 +160,11 @@ def is_active_line(line):
     code, _ = strip_inline_comment(line)
     return code.strip() != ""
 
-# Case A: active (uncommented) "customScript" already exists
-active_re = re.compile(r'^(\s*"customScript"\s*:\s*)(?:"(?:[^"\\]|\\.)*"|null|[^,\s}]+)(.*)$')
+# Remove any legacy MultiZ customScript line from earlier installs
+lines = [l for l in lines if not re.match(r'^\s*"customScript"\s*:\s*"MultiZ/boot\.rb"\s*,?\s*$', l)]
+
+# Case A: active (uncommented) "preloadScript" already exists
+active_re = re.compile(r'^(\s*"preloadScript"\s*:\s*\[)([^\]]*)(\].*)$')
 patched = False
 for idx, line in enumerate(lines):
     if re.match(r'^\s*//', line):
@@ -169,7 +172,10 @@ for idx, line in enumerate(lines):
     code, comment = strip_inline_comment(line)
     m = active_re.match(code)
     if m:
-        lines[idx] = f'{m.group(1)}"MultiZ/boot.rb"{m.group(2)}{comment}'
+        inner = m.group(2).strip()
+        if '"MultiZ/preload.rb"' not in inner:
+            new_inner = (inner + ', "MultiZ/preload.rb"') if inner else '"MultiZ/preload.rb"'
+            lines[idx] = f'{m.group(1)}{new_inner}{m.group(3)}{comment}'
         patched = True
         break
 
@@ -195,7 +201,7 @@ if not patched:
                 lines[idx] = f"{rstripped},{trailing_ws}{comment}"
             break
 
-    lines.insert(close_idx, '    "customScript": "MultiZ/boot.rb"')
+    lines.insert(close_idx, '    "preloadScript": ["MultiZ/preload.rb"]')
 
 new_text = eol.join(lines) + (eol if text.endswith(("\n", "\r")) else "")
 with open(path, "wb") as f:
@@ -240,14 +246,21 @@ def strip_inline_comment(line)
   [line, ""]
 end
 
+# Remove any legacy MultiZ customScript line from earlier installs
+lines.reject! { |l| l =~ /\A\s*"customScript"\s*:\s*"MultiZ\/boot\.rb"\s*,?\s*\z/ }
+
 patched = false
-active_re = /\A(\s*"customScript"\s*:\s*)(?:"(?:[^"\\]|\\.)*"|null|[^,\s}]+)(.*)\z/
+active_re = /\A(\s*"preloadScript"\s*:\s*\[)([^\]]*)(\].*)\z/
 
 lines.each_with_index do |line, idx|
   next if line =~ /\A\s*\/\//
   code, comment = strip_inline_comment(line)
   if code =~ active_re
-    lines[idx] = "#{$1}\"MultiZ/boot.rb\"#{$2}#{comment}"
+    inner = $2.strip
+    unless inner.include?('"MultiZ/preload.rb"')
+      new_inner = inner.empty? ? '"MultiZ/preload.rb"' : "#{inner}, \"MultiZ/preload.rb\""
+      lines[idx] = "#{$1}#{new_inner}#{$3}#{comment}"
+    end
     patched = true
     break
   end
@@ -278,7 +291,7 @@ unless patched
     break
   end
 
-  lines.insert(close_idx, '    "customScript": "MultiZ/boot.rb"')
+  lines.insert(close_idx, '    "preloadScript": ["MultiZ/preload.rb"]')
 end
 
 out = lines.join(eol) + (ends_with_nl ? eol : "")
@@ -295,7 +308,7 @@ else
   exit 1
 fi
 
-echo "[3/3] mkxp.json parcheado con \"customScript\": \"MultiZ/boot.rb\" (comentarios conservados)."
+echo "[3/3] mkxp.json parcheado con \"preloadScript\": [\"MultiZ/preload.rb\"] (comentarios conservados)."
 echo ""
 echo "¡Multi-Z instalado correctamente!"
 echo "Abre el juego normalmente y entra a 'PvP' desde el menú de pausa (o pulsa F7)."
