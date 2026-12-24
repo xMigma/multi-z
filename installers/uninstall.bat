@@ -7,32 +7,10 @@ echo   Multi-Z - Desinstalador para Windows (Pokemon Z / Pokemon Essentials)
 echo ===============================================================================
 echo.
 
-set "GAME_DIR=%~1"
-if "%GAME_DIR%"=="" (
-    echo Arrastra la carpeta del juego sobre este archivo .bat o escribe la ruta aqui.
-    echo Ejemplo: C:\Users\TuUsuario\LostieLauncher\Pokemon Z
-    echo.
-    set /p "GAME_DIR=Ruta de la carpeta del juego: "
-)
-
-if "%GAME_DIR%"=="" (
-    echo ERROR: No se indico ninguna carpeta.
-    goto :fail
-)
-
-set "GAME_DIR=%GAME_DIR:"=%"
-if "%GAME_DIR:~-1%"=="\" set "GAME_DIR=%GAME_DIR:~0,-1%"
-
-if not exist "%GAME_DIR%\Game.exe" (
-    echo ERROR: No se encontro Game.exe en:
-    echo   %GAME_DIR%
-    goto :fail
-)
-
 set "MULTIZ_SELF=%~f0"
-set "MULTIZ_GAME_DIR=%GAME_DIR%"
+set "MULTIZ_GAME_DIR=%~1"
 
-powershell -NoProfile -ExecutionPolicy Bypass -Command "$c = [System.IO.File]::ReadAllText($env:MULTIZ_SELF, [System.Text.Encoding]::UTF8); $m = '#__MULTIZ_' + 'PS_BEGIN__'; $idx = $c.IndexOf($m); if ($idx -lt 0) { exit 1 }; Invoke-Expression ($c.Substring($idx + $m.Length))"
+powershell -NoProfile -ExecutionPolicy Bypass -STA -Command "$c = [System.IO.File]::ReadAllText($env:MULTIZ_SELF, [System.Text.Encoding]::UTF8); $m = '#__MULTIZ_' + 'PS_BEGIN__'; $idx = $c.IndexOf($m); if ($idx -lt 0) { exit 1 }; Invoke-Expression ($c.Substring($idx + $m.Length))"
 if errorlevel 1 goto :fail
 
 echo.
@@ -51,11 +29,50 @@ exit /b 1
 #__MULTIZ_PS_BEGIN__
 $ErrorActionPreference = 'Stop'
 
+function Find-GameDir([string]$explicitDir) {
+  if ($explicitDir) {
+    return $explicitDir.Trim().Trim('"').TrimEnd('\')
+  }
+
+  $candidates = @(
+    (Join-Path $env:USERPROFILE 'LostieLauncher\Pokémon Z'),
+    (Join-Path $env:USERPROFILE 'LostieLauncher\Pokemon Z'),
+    (Join-Path $env:LOCALAPPDATA 'LostieLauncher\Pokémon Z'),
+    (Join-Path $env:LOCALAPPDATA 'LostieLauncher\Pokemon Z')
+  )
+  foreach ($cand in $candidates) {
+    if ($cand -and (Test-Path -LiteralPath (Join-Path $cand 'Game.exe'))) {
+      Write-Host "Pokemon Z detectado automaticamente en:"
+      Write-Host "  $cand"
+      return $cand
+    }
+  }
+
+  try {
+    Add-Type -AssemblyName System.Windows.Forms
+    $dlg = New-Object System.Windows.Forms.FolderBrowserDialog
+    $dlg.Description = 'Selecciona la carpeta de Pokemon Z (donde esta Game.exe)'
+    $dlg.ShowNewFolderButton = $false
+    if ($dlg.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK -and $dlg.SelectedPath) {
+      return $dlg.SelectedPath.TrimEnd('\')
+    }
+  } catch {
+  }
+
+  $typed = Read-Host 'Ruta de la carpeta de Pokemon Z'
+  if (-not $typed) { throw 'Desinstalacion cancelada (no se selecciono ninguna carpeta).' }
+  return $typed.Trim().Trim('"').TrimEnd('\')
+}
+
 try {
-  $gameDir   = $env:MULTIZ_GAME_DIR
+  $gameDir   = Find-GameDir $env:MULTIZ_GAME_DIR
   $mkxpPath  = Join-Path $gameDir 'mkxp.json'
   $bakPath   = Join-Path $gameDir 'mkxp.json.multiz.bak'
   $targetMod = Join-Path $gameDir 'MultiZ'
+
+  if (-not (Test-Path -LiteralPath (Join-Path $gameDir 'Game.exe'))) {
+    throw "No se encontro Game.exe en: $gameDir"
+  }
 
   # 1. Restore mkxp.json
   if (Test-Path -LiteralPath $bakPath) {
